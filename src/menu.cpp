@@ -94,12 +94,7 @@ class Parser {
                 expect(',');
             }
         }
-        JsonValue value;
-        value.type = JsonValue::Type::other;
-        while (pos_ < input_.size() && input_[pos_] != ',' && input_[pos_] != ']' &&
-               input_[pos_] != '}' && !std::isspace(static_cast<unsigned char>(input_[pos_]))) ++pos_;
-        if (value.text.empty() && pos_ == 0) throw std::runtime_error("Некорректный JSON меню");
-        return value;
+        throw std::runtime_error("Некорректный JSON меню: ожидалась строка, объект или массив");
     }
 
 public:
