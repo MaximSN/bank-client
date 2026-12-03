@@ -34,7 +34,7 @@ bool valid_utf8(const std::string& value) {
     std::size_t i = 0;
     while (i < value.size()) {
         const unsigned char c = data[i];
-        if (c <= 0x7F) { ++i; continue; }
+        if (c <= 0x7F) { if (c < 0x20 || c == 0x7F) return false; ++i; continue; }
         if (c >= 0xC2 && c <= 0xDF) {
             if (i + 1 >= value.size() || (data[i + 1] & 0xC0) != 0x80) return false;
             i += 2; continue;
