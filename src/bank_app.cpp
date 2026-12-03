@@ -373,7 +373,7 @@ void create_transaction(sqlite3* db,const UserInfo& u,int cid){
     if(choice!=1){source=select_account_number(db,cid,"Ваши счета — счёт списания",true);if(source.empty())return;auto a=get_account(db,source);src=a.id;}
     if(choice==1){dest=select_account_number(db,cid,"Ваши счета — счёт пополнения",true);if(dest.empty())return;auto a=get_account(db,dest);dst=a.id;}
     else if(choice==3){dest=select_account_number(db,cid,"Ваши счета — счёт-получатель",true);if(dest.empty())return;auto b=get_account(db,dest);dst=b.id;}
-    else if(choice==4){dest=select_account_number(db,0,"Счета клиентов — счёт-получатель",true);if(dest.empty())return;auto b=get_account(db,dest);dst=b.id;}
+    else if(choice==4){dest=ask("Номер счёта получателя: ");auto b=get_account(db,dest);dst=b.id;}
     else {details=ask(choice==5?"Номер карты получателя (тестовый платёж): ":"Реквизиты получателя: ");if(details.empty())throw std::runtime_error("Реквизиты обязательны");}
     desc=ask("Назначение/описание (необязательно): ");
 
