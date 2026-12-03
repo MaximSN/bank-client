@@ -1,0 +1,12 @@
+/build/
+/out/
+*.db
+*.sqlite
+*.sqlite3
+bank-client.ini
+*.log
+.vscode/
+.idea/
+
+/data/
+bank-client-errors.log
