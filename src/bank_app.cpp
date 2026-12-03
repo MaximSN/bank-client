@@ -107,6 +107,49 @@ termios old_state{},new_state{};bool changed=tcgetattr(STDIN_FILENO,&old_state)=
 if(!valid_utf8(value)){std::cout<<"Ввод содержит некорректный UTF-8. Повторите ввод.\n";continue;}return value;}}
 long long number(const std::string& prompt,long long min=0){ for(;;){auto s=ask(prompt); try{std::size_t p=0; auto n=std::stoll(s,&p); if(p==s.size()&&n>=min)return n;}catch(...){} std::cout<<"Введите целое число не меньше "<<min<<".\n";} }
 std::string money(long long k){std::ostringstream o;const auto v=k<0?static_cast<std::uint64_t>(-(k+1))+1:static_cast<std::uint64_t>(k);if(k<0)o<<'-';o<<v/100<<','<<std::setw(2)<<std::setfill('0')<<v%100<<" RUB";return o.str();}
+
+std::size_t display_width(const std::string& value) {
+    const auto* s = reinterpret_cast<const unsigned char*>(value.data());
+    std::size_t width = 0;
+    for (std::size_t i = 0; i < value.size();) {
+        std::uint32_t cp = 0;
+        std::size_t n = 1;
+        if (s[i] < 0x80) cp = s[i];
+        else if ((s[i] & 0xE0) == 0xC0 && i + 1 < value.size()) { cp = ((s[i] & 0x1F) << 6) | (s[i+1] & 0x3F); n = 2; }
+        else if ((s[i] & 0xF0) == 0xE0 && i + 2 < value.size()) { cp = ((s[i] & 0x0F) << 12) | ((s[i+1] & 0x3F) << 6) | (s[i+2] & 0x3F); n = 3; }
+        else if ((s[i] & 0xF8) == 0xF0 && i + 3 < value.size()) { cp = ((s[i] & 0x07) << 18) | ((s[i+1] & 0x3F) << 12) | ((s[i+2] & 0x3F) << 6) | (s[i+3] & 0x3F); n = 4; }
+        else { ++width; ++i; continue; }
+        const bool combining = (cp >= 0x0300 && cp <= 0x036F) || (cp >= 0x1AB0 && cp <= 0x1AFF) || (cp >= 0x1DC0 && cp <= 0x1DFF) || (cp >= 0x20D0 && cp <= 0x20FF) || (cp >= 0xFE20 && cp <= 0xFE2F);
+        const bool wide = (cp >= 0x1100 && cp <= 0x115F) || (cp >= 0x2E80 && cp <= 0xA4CF) || (cp >= 0xAC00 && cp <= 0xD7A3) || (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFE10 && cp <= 0xFE6F) || (cp >= 0xFF00 && cp <= 0xFF60) || (cp >= 0xFFE0 && cp <= 0xFFE6) || (cp >= 0x1F300 && cp <= 0x1FAFF) || (cp >= 0x20000 && cp <= 0x3FFFD);
+        if (!combining) width += wide ? 2 : 1;
+        i += n;
+    }
+    return width;
+}
+void print_table(const std::vector<std::string>& headers, const std::vector<std::vector<std::string>>& rows) {
+    std::vector<std::size_t> widths;
+    for (const auto& h : headers) widths.push_back(display_width(h));
+    for (const auto& row : rows)
+        for (std::size_t i = 0; i < row.size() && i < widths.size(); ++i)
+            widths[i] = std::max(widths[i], display_width(row[i]));
+    auto print_row = [&](const std::vector<std::string>& row) {
+        for (std::size_t i = 0; i < headers.size(); ++i) {
+            if (i) std::cout << " | ";
+            const std::string value = i < row.size() ? row[i] : "";
+            std::cout << value;
+            const auto w = display_width(value);
+            if (widths[i] > w) std::cout << std::string(widths[i] - w, ' ');
+        }
+        std::cout << '\n';
+    };
+    print_row(headers);
+    for (std::size_t i = 0; i < headers.size(); ++i) {
+        if (i) std::cout << "-+-";
+        std::cout << std::string(widths[i], '-');
+    }
+    std::cout << '\n';
+    for (const auto& row : rows) print_row(row);
+}
 long long parse_money_value(const std::string& s){auto dot=s.find_first_of(".,");std::string whole=dot==std::string::npos?s:s.substr(0,dot);std::string frac=dot==std::string::npos?"":s.substr(dot+1);if(whole.empty()||frac.size()>2||(!frac.empty()&&!std::all_of(frac.begin(),frac.end(),[](unsigned char c){return std::isdigit(c);}))||!std::all_of(whole.begin(),whole.end(),[](unsigned char c){return std::isdigit(c);}))throw std::runtime_error("Некорректная денежная сумма");long long rub=std::stoll(whole);long long kop=frac.empty()?0:std::stoll(frac)*(frac.size()==1?10:1);if(rub>(std::numeric_limits<long long>::max()-kop)/100)throw std::runtime_error("Слишком большая сумма");return rub*100+kop;}
 long long amount(const std::string& prompt){for(;;){auto s=ask(prompt);try{auto value=parse_money_value(s);if(value>0)return value;}catch(...){}std::cout<<"Введите положительную сумму, например 1250.50\n";}}
 std::string random_digits(int count){std::vector<unsigned char>b(static_cast<size_t>(count));if(RAND_bytes(b.data(),count)!=1)throw std::runtime_error("Генератор случайных чисел недоступен");std::string s;for(auto x:b)s.push_back(static_cast<char>('0'+x%10));return s;}
