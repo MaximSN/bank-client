@@ -334,7 +334,7 @@ void cancel_pending_transactions(sqlite3* db,const UserInfo& u,int cid){
     q.text(1,u.role_code);q.integer(2,cid);q.integer(3,u.id);q.text(4,u.role_code);q.integer(5,u.id);
     std::vector<long long> ids;
     std::cout<<"ID | Тип | Сумма | Дата | Описание\n";
-    while(q.row()){ids.push_back(q.n(0));std::cout<<q.n(0)<<" | "<<q.s(1)<<" | "<<money(q.n(2))<<" | "<<q.s(3)<<" | "<<q.s(4)<<'\\n';}
+    while(q.row()){ids.push_back(q.n(0));std::cout<<q.n(0)<<" | "<<q.s(1)<<" | "<<money(q.n(2))<<" | "<<q.s(3)<<" | "<<q.s(4)<<'\n';}
     if(ids.empty()){std::cout<<"Нет созданных операций для отмены.\n";return;}
     auto id=number("ID операции для отмены (0 — назад): ");
     if(!id)return;
