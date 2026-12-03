@@ -601,10 +601,18 @@ MenuHandlers build_menu_handlers(sqlite3* db,const UserInfo& u,int cid){
     h["admin.products"]=[=]{print_account_products(db,u);};
     return h;
 }
+void validate_menu_handlers(const std::vector<MenuItem>& items,const MenuHandlers& handlers){
+    for(const auto& item:items){
+        if(!item.children.empty())validate_menu_handlers(item.children,handlers);
+        else if(handlers.find(item.handler)==handlers.end())
+            throw std::runtime_error("В меню указан незарегистрированный обработчик: "+item.handler);
+    }
+}
 void role_menu(sqlite3* db,const MenuConfig& menus,const UserInfo& u,int cid){
     const auto it=menus.find(u.role_code);
     if(it==menus.end())throw std::runtime_error("Для роли не настроено меню: "+u.role_code);
     const auto handlers=build_menu_handlers(db,u,cid);
+    validate_menu_handlers(it->second,handlers);
     run_menu_level(db,u,it->second,handlers,"Главное меню");
 }
 }
