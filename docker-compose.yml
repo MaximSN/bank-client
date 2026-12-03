@@ -8,8 +8,11 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    environment:
+      SQLITE_WEB_PASSWORD: ${SQLITE_WEB_PASSWORD:?Set SQLITE_WEB_PASSWORD}
     ports:
       - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8083:8083"
     volumes:
       - bank-data:/app/data
       - ./bank-client.ini:/app/bank-client.ini:ro
