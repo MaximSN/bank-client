@@ -268,6 +268,7 @@ void create_transaction(sqlite3* db,const UserInfo& u,int cid){
     if(preliminary_override&&u.role_code=="employee"){
         override_reason=ask("Причина обхода лимита (обязательно): ");
         if(override_reason.empty())throw std::runtime_error("Не указана причина обхода лимита");
+        desc+=" [Обход лимита сотрудником: "+override_reason+"]";
     }
 
     std::cout<<"\nПроверка операции\nТип: "<<type<<"\nСумма: "<<money(value)<<"\nСчёт списания: "<<(src?preliminary_source.number:"—")<<"\nСчёт зачисления: "<<(dst?preliminary_destination.number:"—")<<"\nПолучатель: "<<(details.empty()?"—":details)<<"\nОписание: "<<desc<<"\nПодтвердить выполнение? (да/нет): ";
@@ -307,7 +308,6 @@ void create_transaction(sqlite3* db,const UserInfo& u,int cid){
     if(src&&(choice==3||choice==4||choice==5||choice==6)&&source_account.daily_transfer>0&&daily_sum(db,cid,policy_account.type,"transfer")+value>source_account.daily_transfer)limit_override=true;
     if(limit_override&&u.role_code!="employee")reject("Превышен лимит операции");
     if(limit_override&&override_reason.empty())throw std::runtime_error("Лимит изменился после предварительной проверки. Повторите операцию и укажите причину обхода лимита.");
-    if(!override_reason.empty())desc+=" [Обход лимита сотрудником: "+override_reason+"]";
 
     Stmt ins(db,"INSERT INTO transactions(type,amount_kopecks,source_account_id,destination_account_id,initiator_user_id,client_id,recipient_details,status,description) VALUES(?,?,?,?,?,?,?,'created',?)");
     ins.text(1,type);ins.integer(2,value);if(src)ins.integer(3,src);else sqlite3_bind_null(ins.p,3);if(dst)ins.integer(4,dst);else sqlite3_bind_null(ins.p,4);ins.integer(5,u.id);ins.integer(6,cid);if(details.empty())sqlite3_bind_null(ins.p,7);else ins.text(7,details);ins.text(8,desc);ins.done();
