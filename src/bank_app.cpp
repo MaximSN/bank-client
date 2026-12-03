@@ -1,5 +1,6 @@
 #include "bank_app.hpp"
 #include "auth.hpp"
+#include "menu.hpp"
 #include <sqlite3.h>
 #include <openssl/rand.h>
 #include <algorithm>
@@ -10,6 +11,8 @@
 #include <iomanip>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <map>
 #include <iostream>
 #include <limits>
 #include <sstream>
@@ -474,8 +477,134 @@ void process_close_requests(sqlite3* db,const UserInfo& u){
 void user_admin(sqlite3* db,const UserInfo& u){std::cout<<"1 — создать сотрудника\n2 — создать администратора\n3 — блокировать учётную запись\n4 — разблокировать учётную запись\n5 — изменить роль\n";auto n=number("Действие: ",1);if(n==1||n==2){require_allowed(db,u,n==1?"user.create_employee":"user.create_admin");auto login=ask("Логин: ");auto pass=ask_secret("Пароль: ");if(pass.size()<8)throw std::runtime_error("Минимум 8 символов");create_user(db,u,n==1?"employee":"admin",login,pass);std::cout<<"Учётная запись создана.\n";return;}auto login=ask("Логин пользователя: ");Stmt q(db,"SELECT id,role_id,status FROM users WHERE login=?");q.text(1,login);if(!q.row())throw std::runtime_error("Пользователь не найден");int id=static_cast<int>(q.n(0));if(n==3||n==4){require_allowed(db,u,n==3?"user.block":"user.unblock");if(u.role_code=="employee"){Stmt r(db,"SELECT code FROM roles WHERE id=?");r.integer(1,q.n(1));if(!r.row()||r.s(0)!="client")throw std::runtime_error("Сотрудник может управлять только клиентскими учётками");}Stmt x(db,n==3?"UPDATE users SET status='blocked' WHERE id=?":"UPDATE users SET status='active',failed_login_attempts=0 WHERE id=?");x.integer(1,id);x.done();log_action(db,u.id,n==3?"user.block":"user.unblock","Изменён статус пользователя "+login);std::cout<<"Готово.\n";}else if(n==5){require_allowed(db,u,"user.change_role");auto r=ask("Новая роль (client/employee/admin): ");if(r!="client"&&r!="employee"&&r!="admin")throw std::runtime_error("Недопустимая роль");if(r=="client"){Stmt profile(db,"SELECT 1 FROM clients WHERE user_id=?");profile.integer(1,id);if(!profile.row())throw std::runtime_error("Для назначения роли клиента сначала сотрудник должен создать клиентскую карточку");}Stmt x(db,"UPDATE users SET role_id=? WHERE id=?");x.integer(1,role_id(db,r));x.integer(2,id);x.done();log_action(db,u.id,"user.change_role","Изменена роль "+login+" на "+r);}else throw std::runtime_error("Неверное действие");}
 void manage_client_login_status(sqlite3* db,const UserInfo& u){auto login=ask("Логин клиента: ");Stmt q(db,"SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id WHERE u.login=? AND r.code='client'");q.text(1,login);if(!q.row())throw std::runtime_error("Клиентская учётная запись не найдена");int id=static_cast<int>(q.n(0));auto op=ask("1 — заблокировать, 2 — разблокировать: ");if(op=="1")require_allowed(db,u,"user.block");else if(op=="2")require_allowed(db,u,"user.unblock");else throw std::runtime_error("Неизвестное действие");Stmt x(db,op=="1"?"UPDATE users SET status='blocked' WHERE id=?":"UPDATE users SET status='active',failed_login_attempts=0 WHERE id=?");x.integer(1,id);x.done();log_action(db,u.id,op=="1"?"user.block":"user.unblock",(op=="1"?"Заблокирована":"Разблокирована")+std::string(" клиентская учётная запись ID ")+std::to_string(id));std::cout<<"Статус учётной записи обновлён.\\n";}
 void print_logs(sqlite3* db,bool security){Stmt q(db,security?"SELECT id,COALESCE(user_id,0),event_type,description,created_at FROM security_logs ORDER BY id":"SELECT id,COALESCE(user_id,0),operation_code,description,created_at FROM action_logs ORDER BY id");std::cout<<"ID | User ID | Событие | Описание | Дата\n";while(q.row())std::cout<<q.n(0)<<" | "<<q.n(1)<<" | "<<q.s(2)<<" | "<<q.s(3)<<" | "<<q.s(4)<<'\n';}
-void client_menu(sqlite3* db,const UserInfo& u,int cid){for(;;){std::cout<<"\n=== ЛИЧНЫЙ КАБИНЕТ ===\n1 — моя карточка и счета\n2 — денежная операция\n3 — история операций\n4 — управление картой\n5 — изменить пароль\n6 — запросить закрытие счёта\n7 — отменить созданную операцию\n0 — выйти\n";auto n=number("Выбор: ");try{if(n==0)return;if(n==1){require_allowed(db,u,"client.view_own");show_client(db,cid);}else if(n==2)create_transaction(db,u,cid);else if(n==3){require_allowed(db,u,"transaction.view_own");list_history(db,cid,false);}else if(n==4)manage_card(db,u,cid);else if(n==5)change_password(db,u);else if(n==6)request_account_close(db,u,cid);else if(n==7)cancel_pending_transactions(db,u,cid);else std::cout<<"Неизвестный пункт.\n";}catch(const std::exception&e){log_technical(e.what());std::cout<<"ОШИБКА: "<<e.what()<<'\n';}}}
-void employee_menu(sqlite3* db,const UserInfo& u){for(;;){std::cout<<"\n=== РАБОЧЕЕ МЕСТО СОТРУДНИКА ===\n1 — создать клиента\n2 — найти клиента и открыть карточку\n3 — редактировать карточку клиента\n4 — открыть счёт клиенту\n5 — выпустить карту клиенту\n6 — статус счёта\n7 — статус карты\n8 — операция от имени клиента\n9 — история операций клиента\n10 — сбросить пароль клиента\n11 — обработать запросы закрытия счетов\n12 — сторнировать операцию\n13 — отменить созданную операцию\n14 — блокировать/разблокировать клиента\n0 — выйти\n";auto n=number("Выбор: ");try{if(n==0)return;if(n==1)create_client(db,u);else if(n>=2&&n<=5){int cid=find_client(db,u);if(!cid)continue;if(n==2)show_client(db,cid);else if(n==3)edit_client(db,u,cid);else if(n==4)open_account(db,u,cid);else issue_card(db,u,cid);}else if(n==6)set_account_status(db,u);else if(n==7)manage_card(db,u,0);else if(n==8){int cid=find_client(db,u);if(cid)create_transaction(db,u,cid);}else if(n==9){int cid=find_client(db,u);if(cid){require_allowed(db,u,"transaction.view_all");list_history(db,cid,true);}}else if(n==10)reset_client_password(db,u);else if(n==11)process_close_requests(db,u);else if(n==12)reverse_transaction(db,u);else if(n==13)cancel_pending_transactions(db,u,0);else if(n==14)manage_client_login_status(db,u);else std::cout<<"Неизвестный пункт.\n";}catch(const std::exception&e){log_technical(e.what());std::cout<<"ОШИБКА: "<<e.what()<<'\n';}}}
-void admin_menu(sqlite3* db,const UserInfo& u){for(;;){std::cout<<"\n=== АДМИНИСТРИРОВАНИЕ ===\n1 — управление учётными записями\n2 — журнал действий\n3 — журнал безопасности\n4 — справочник операций и прав\n5 — управление картой (блокировка/закрытие)\n6 — блокировка/разблокировка счёта\n7 — параметры банковских продуктов\n0 — выйти\n";auto n=number("Выбор: ");try{if(n==0)return;if(n==1)user_admin(db,u);else if(n==2){require_allowed(db,u,"audit.view");print_logs(db,false);}else if(n==3){require_allowed(db,u,"security_log.view");print_logs(db,true);}else if(n==4){Stmt q(db,"SELECT o.code,o.name,r.code,ro.is_allowed FROM role_operations ro JOIN operations o ON o.id=ro.operation_id JOIN roles r ON r.id=ro.role_id ORDER BY o.code,r.id");while(q.row())std::cout<<q.s(0)<<" | "<<q.s(1)<<" | "<<q.s(2)<<" | "<<(q.n(3)?"разрешено":"запрещено")<<'\n';}else if(n==5)manage_card(db,u,0);else if(n==6)set_account_status(db,u);else if(n==7){require_allowed(db,u,"audit.view");Stmt p(db,"SELECT code,name,allow_negative_balance,max_operation_amount_kopecks,daily_withdrawal_limit_kopecks,daily_transfer_limit_kopecks FROM account_types ORDER BY id");std::cout<<"Тип | Название | Отрицательный баланс | Максимум операции | Суточные списания | Суточные переводы\n";while(p.row()){auto code=p.s(0);std::cout<<code<<" | "<<p.s(1)<<" | "<<(p.n(2)?"да":"нет")<<" | "<<money(p.n(3))<<" | "<<money(p.n(4))<<" | "<<money(p.n(5))<<"\nОперации: ";Stmt ops(db,"SELECT o.code FROM account_type_operations x JOIN account_types t ON t.id=x.account_type_id JOIN operations o ON o.id=x.operation_id WHERE t.code=? ORDER BY o.code");ops.text(1,code);while(ops.row())std::cout<<ops.s(0)<<" ";std::cout<<'\n';}}else std::cout<<"Неизвестный пункт.\n";}catch(const std::exception&e){log_technical(e.what());std::cout<<"ОШИБКА: "<<e.what()<<'\n';}}}
+void manage_permissions(sqlite3* db,const UserInfo& u){
+    require_allowed(db,u,"permissions.manage");
+    for(;;){
+        std::cout<<"\\nУправление операциями и правами\\n1 — показать матрицу прав\\n2 — изменить право роли на операцию\\n3 — включить/отключить операцию\\n0 — назад\\n";
+        const auto action=number("Действие: ");
+        if(action==0)return;
+        if(action==1){
+            Stmt q(db,"SELECT r.code,o.code,o.name,o.is_active,ro.is_allowed FROM role_operations ro JOIN roles r ON r.id=ro.role_id JOIN operations o ON o.id=ro.operation_id ORDER BY r.id,o.code");
+            std::cout<<"Роль | Операция | Название | Активна | Разрешена\\n";
+            while(q.row())std::cout<<q.s(0)<<" | "<<q.s(1)<<" | "<<q.s(2)<<" | "<<(q.n(3)?"да":"нет")<<" | "<<(q.n(4)?"да":"нет")<<'\\n';
+        }else if(action==2){
+            const auto role=ask("Роль (client/employee/admin): ");
+            if(role!="client"&&role!="employee"&&role!="admin")throw std::runtime_error("Неизвестная роль");
+            const auto operation=ask("Код операции: ");
+            const auto value=number("Разрешить? 1 — да, 0 — нет: ");
+            if(value>1)throw std::runtime_error("Введите 1 или 0");
+            if(role=="admin"&&operation=="permissions.manage"&&value==0)
+                throw std::runtime_error("Нельзя отключить право управления разрешениями для роли admin");
+            Stmt q(db,"UPDATE role_operations SET is_allowed=? WHERE role_id=(SELECT id FROM roles WHERE code=?) AND operation_id=(SELECT id FROM operations WHERE code=?)");
+            q.integer(1,value);q.text(2,role);q.text(3,operation);q.done();
+            if(sqlite3_changes(db)!=1)throw std::runtime_error("Роль или операция не найдена");
+            log_action(db,u.id,"permissions.manage","Изменено право "+role+" на "+operation+": "+(value?"разрешено":"запрещено"));
+            std::cout<<"Право обновлено.\\n";
+        }else if(action==3){
+            const auto operation=ask("Код операции: ");
+            const auto value=number("Активировать? 1 — да, 0 — нет: ");
+            if(value>1)throw std::runtime_error("Введите 1 или 0");
+            if(operation=="permissions.manage"&&value==0)
+                throw std::runtime_error("Нельзя отключить саму операцию управления разрешениями");
+            Stmt q(db,"UPDATE operations SET is_active=? WHERE code=?");
+            q.integer(1,value);q.text(2,operation);q.done();
+            if(sqlite3_changes(db)!=1)throw std::runtime_error("Операция не найдена");
+            log_action(db,u.id,"permissions.manage","Изменена доступность операции "+operation+": "+(value?"активна":"отключена"));
+            std::cout<<"Доступность операции обновлена.\\n";
+        }else{
+            std::cout<<"Неизвестный пункт.\\n";
+        }
+    }
 }
-void run_cli(const Config&,Database& database){try{auto db=database.handle();std::cout<<"\n====================================\n BANK CLIENT — учебная банковская система\n====================================\n";for(;;){auto login=ask("Логин (пусто — выход): ");if(login.empty())return;auto password=ask_secret("Пароль: ");UserInfo u;if(!authenticate(db,login,password,u)){Stmt q(db,"SELECT id,failed_login_attempts,status FROM users WHERE login=?");q.text(1,login);if(q.row()){int id=static_cast<int>(q.n(0));int fails=static_cast<int>(q.n(1))+1;Stmt x(db,"UPDATE users SET failed_login_attempts=?,status=CASE WHEN ?>=5 THEN 'blocked' ELSE status END WHERE id=?");x.integer(1,fails);x.integer(2,fails);x.integer(3,id);x.done();log_security(db,id,"login_failed","Неудачная попытка входа");if(fails>=5)std::cout<<"Учётная запись заблокирована после пяти неудачных попыток.\n";}else log_security(db,0,"login_failed","Неудачный вход для неизвестного логина");std::cout<<"Неверный логин или пароль.\n";continue;}Stmt reset(db,"UPDATE users SET failed_login_attempts=0 WHERE id=?");reset.integer(1,u.id);reset.done();log_security(db,u.id,"login_success","Успешный вход");bool must_change_password=false;{Stmt must(db,"SELECT must_change_password FROM users WHERE id=?");must.integer(1,u.id);must_change_password=must.row()&&must.n(0);}if(must_change_password){std::cout<<"Требуется сменить временный пароль.\n";try{change_password(db,u);}catch(const std::exception&e){std::cout<<e.what()<<'\n';continue;}}try{if(u.role_code=="client"){int cid=client_for_user(db,u.id);if(!cid)throw std::runtime_error("Клиентская карточка не найдена");client_menu(db,u,cid);}else if(u.role_code=="employee")employee_menu(db,u);else if(u.role_code=="admin")admin_menu(db,u);else throw std::runtime_error("Неизвестная роль пользователя");}catch(const std::exception&e){log_technical(e.what());std::cout<<"ОШИБКА: "<<e.what()<<'\n';}}}catch(const EndOfInput&){std::cout<<"\nЗавершение работы.\n";}}
+void print_account_products(sqlite3* db,const UserInfo& u){
+    require_allowed(db,u,"audit.view");
+    Stmt p(db,"SELECT code,name,allow_negative_balance,max_operation_amount_kopecks,daily_withdrawal_limit_kopecks,daily_transfer_limit_kopecks FROM account_types ORDER BY id");
+    std::cout<<"Тип | Название | Отрицательный баланс | Максимум операции | Суточные списания | Суточные переводы\\n";
+    while(p.row()){
+        auto code=p.s(0);
+        std::cout<<code<<" | "<<p.s(1)<<" | "<<(p.n(2)?"да":"нет")<<" | "<<money(p.n(3))<<" | "<<money(p.n(4))<<" | "<<money(p.n(5))<<"\\nОперации: ";
+        Stmt ops(db,"SELECT o.code FROM account_type_operations x JOIN account_types t ON t.id=x.account_type_id JOIN operations o ON o.id=x.operation_id WHERE t.code=? ORDER BY o.code");
+        ops.text(1,code);
+        while(ops.row())std::cout<<ops.s(0)<<" ";
+        std::cout<<'\\n';
+    }
+}
+std::vector<MenuItem> visible_menu_items(sqlite3* db,const UserInfo& u,const std::vector<MenuItem>& items){
+    std::vector<MenuItem> visible;
+    for(const auto& item:items){
+        if(!item.children.empty()){
+            auto children=visible_menu_items(db,u,item.children);
+            if(!children.empty()){auto copy=item;copy.children=std::move(children);visible.push_back(std::move(copy));}
+        }else if(allowed(db,u.role_id,item.operation)){
+            visible.push_back(item);
+        }
+    }
+    return visible;
+}
+using MenuHandlers=std::map<std::string,std::function<void()>>;
+void run_menu_level(sqlite3* db,const UserInfo& u,const std::vector<MenuItem>& source,const MenuHandlers& handlers,const std::string& title){
+    for(;;){
+        const auto items=visible_menu_items(db,u,source);
+        std::cout<<"\\n=== "<<title<<" ===\\n";
+        for(std::size_t i=0;i<items.size();++i)
+            std::cout<<i+1<<" — "<<items[i].label<<(items[i].children.empty()?"":"  >")<<'\\n';
+        std::cout<<"0 — "<<(title=="Главное меню"?"выйти":"назад")<<'\\n';
+        const auto selected=number("Выбор: ");
+        if(selected==0)return;
+        if(selected>items.size()){std::cout<<"Неизвестный пункт.\\n";continue;}
+        const auto& item=items[static_cast<std::size_t>(selected-1)];
+        if(!item.children.empty()){
+            run_menu_level(db,u,item.children,handlers,item.label);
+            continue;
+        }
+        try{
+            const auto handler=handlers.find(item.handler);
+            if(handler==handlers.end())throw std::runtime_error("Не зарегистрирован обработчик операции: "+item.handler);
+            require_allowed(db,u,item.operation);
+            handler->second();
+        }catch(const std::exception& e){
+            log_technical(e.what());
+            std::cout<<"ОШИБКА: "<<e.what()<<'\\n';
+        }
+    }
+}
+MenuHandlers build_menu_handlers(sqlite3* db,const UserInfo& u,int cid){
+    MenuHandlers h;
+    h["client.profile"]=[=]{require_allowed(db,u,"client.view_own");show_client(db,cid);};
+    h["client.password"]=[=]{change_password(db,u);};
+    h["client.transaction.create"]=[=]{create_transaction(db,u,cid);};
+    h["client.transaction.history"]=[=]{require_allowed(db,u,"transaction.view_own");list_history(db,cid,false);};
+    h["client.account.close_request"]=[=]{request_account_close(db,u,cid);};
+    h["client.transaction.cancel"]=[=]{cancel_pending_transactions(db,u,cid);};
+    h["client.card.manage"]=[=]{manage_card(db,u,cid);};
+    h["employee.client.create"]=[=]{create_client(db,u);};
+    h["employee.client.view"]=[=]{const int id=find_client(db,u);if(id)show_client(db,id);};
+    h["employee.client.update"]=[=]{const int id=find_client(db,u);if(id)edit_client(db,u,id);};
+    h["employee.account.open"]=[=]{const int id=find_client(db,u);if(id)open_account(db,u,id);};
+    h["employee.card.issue"]=[=]{const int id=find_client(db,u);if(id)issue_card(db,u,id);};
+    h["employee.account.status"]=[=]{set_account_status(db,u);};
+    h["employee.card.status"]=[=]{manage_card(db,u,0);};
+    h["employee.transaction.create"]=[=]{const int id=find_client(db,u);if(id)create_transaction(db,u,id);};
+    h["employee.transaction.history"]=[=]{const int id=find_client(db,u);if(id){require_allowed(db,u,"transaction.view_all");list_history(db,id,true);}};
+    h["employee.transaction.reverse"]=[=]{reverse_transaction(db,u);};
+    h["employee.transaction.cancel"]=[=]{cancel_pending_transactions(db,u,0);};
+    h["employee.user.password_reset"]=[=]{reset_client_password(db,u);};
+    h["employee.account.close_requests"]=[=]{process_close_requests(db,u);};
+    h["employee.user.client_status"]=[=]{manage_client_login_status(db,u);};
+    h["admin.users"]=[=]{user_admin(db,u);};
+    h["admin.permissions"]=[=]{manage_permissions(db,u);};
+    h["admin.audit"]=[=]{require_allowed(db,u,"audit.view");print_logs(db,false);};
+    h["admin.security"]=[=]{require_allowed(db,u,"security_log.view");print_logs(db,true);};
+    h["admin.cards"]=[=]{manage_card(db,u,0);};
+    h["admin.accounts"]=[=]{set_account_status(db,u);};
+    h["admin.products"]=[=]{print_account_products(db,u);};
+    return h;
+}
+void role_menu(sqlite3* db,const MenuConfig& menus,const UserInfo& u,int cid){
+    const auto it=menus.find(u.role_code);
+    if(it==menus.end())throw std::runtime_error("Для роли не настроено меню: "+u.role_code);
+    const auto handlers=build_menu_handlers(db,u,cid);
+    run_menu_level(db,u,it->second,handlers,"Главное меню");
+}
+}
+void run_cli(const Config& config,Database& database){try{const auto menus=parse_menu_json(config.menu_json);auto db=database.handle();std::cout<<"\n====================================\n BANK CLIENT — учебная банковская система\n====================================\n";for(;;){auto login=ask("Логин (пусто — выход): ");if(login.empty())return;auto password=ask_secret("Пароль: ");UserInfo u;if(!authenticate(db,login,password,u)){Stmt q(db,"SELECT id,failed_login_attempts,status FROM users WHERE login=?");q.text(1,login);if(q.row()){int id=static_cast<int>(q.n(0));int fails=static_cast<int>(q.n(1))+1;Stmt x(db,"UPDATE users SET failed_login_attempts=?,status=CASE WHEN ?>=5 THEN 'blocked' ELSE status END WHERE id=?");x.integer(1,fails);x.integer(2,fails);x.integer(3,id);x.done();log_security(db,id,"login_failed","Неудачная попытка входа");if(fails>=5)std::cout<<"Учётная запись заблокирована после пяти неудачных попыток.\n";}else log_security(db,0,"login_failed","Неудачный вход для неизвестного логина");std::cout<<"Неверный логин или пароль.\n";continue;}Stmt reset(db,"UPDATE users SET failed_login_attempts=0 WHERE id=?");reset.integer(1,u.id);reset.done();log_security(db,u.id,"login_success","Успешный вход");bool must_change_password=false;{Stmt must(db,"SELECT must_change_password FROM users WHERE id=?");must.integer(1,u.id);must_change_password=must.row()&&must.n(0);}if(must_change_password){std::cout<<"Требуется сменить временный пароль.\n";try{change_password(db,u);}catch(const std::exception&e){std::cout<<e.what()<<'\n';continue;}}try{if(u.role_code=="client"){int cid=client_for_user(db,u.id);if(!cid)throw std::runtime_error("Клиентская карточка не найдена");role_menu(db,menus,u,cid);}else if(u.role_code=="employee"||u.role_code=="admin")role_menu(db,menus,u,0);else throw std::runtime_error("Неизвестная роль пользователя");}catch(const std::exception&e){log_technical(e.what());std::cout<<"ОШИБКА: "<<e.what()<<'\n';}}}catch(const EndOfInput&){std::cout<<"\nЗавершение работы.\n";}}
