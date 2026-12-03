@@ -161,6 +161,36 @@ int role_id(sqlite3* db,const std::string& code){Stmt q(db,"SELECT id FROM roles
 int client_for_user(sqlite3* db,int uid){Stmt q(db,"SELECT id FROM clients WHERE user_id=?");q.integer(1,uid);return q.row()?static_cast<int>(q.n(0)):0;}
 struct Account{int id{},client{};std::string number,type,status;long long balance{};int allow_negative{};long long max_op{},daily_withdraw{},daily_transfer{};};
 Account get_account(sqlite3* db,const std::string& num){Stmt q(db,"SELECT a.id,a.client_id,a.account_number,a.balance_kopecks,a.status,t.code,t.allow_negative_balance,COALESCE(t.max_operation_amount_kopecks,0),COALESCE(t.daily_withdrawal_limit_kopecks,0),COALESCE(t.daily_transfer_limit_kopecks,0) FROM accounts a JOIN account_types t ON t.id=a.account_type_id WHERE a.account_number=?");q.text(1,num);if(!q.row())throw std::runtime_error("Счёт не найден.");return{static_cast<int>(q.n(0)),static_cast<int>(q.n(1)),q.s(2),q.s(5),q.s(4),q.n(3),static_cast<int>(q.n(6)),q.n(7),q.n(8),q.n(9)};}
+
+std::string select_account_number(sqlite3* db,int cid,const std::string& prompt,bool active_only=false){
+    std::string sql="SELECT a.account_number,t.name,a.balance_kopecks,a.status,c.full_name FROM accounts a JOIN account_types t ON t.id=a.account_type_id JOIN clients c ON c.id=a.client_id";
+    if(cid)sql+=" WHERE a.client_id=?";
+    else if(active_only)sql+=" WHERE a.status='active'";
+    if(cid&&active_only)sql+=" AND a.status='active'";
+    sql+=" ORDER BY a.id";
+    Stmt q(db,sql.c_str());if(cid)q.integer(1,cid);
+    std::vector<std::string> numbers;std::vector<std::vector<std::string>> rows;
+    while(q.row()){numbers.push_back(q.s(0));std::vector<std::string> row{std::to_string(numbers.size()),q.s(1),q.s(0),money(q.n(2)),q.s(3)};if(!cid)row.push_back(q.s(4));rows.push_back(std::move(row));}
+    if(rows.empty()){std::cout<<"Нет доступных счетов.\n";return{};}
+    std::cout<<"\n"<<prompt<<"\n";
+    auto headers=std::vector<std::string>{"№","Тип","Номер счёта","Баланс","Статус"};if(!cid)headers.push_back("Клиент");
+    print_table(headers,rows);
+    const auto selected=number("Выберите счёт (0 — назад): ");
+    if(selected==0)return{};
+    if(selected>numbers.size())throw std::runtime_error("Неверный номер счёта в списке");
+    return numbers[static_cast<std::size_t>(selected-1)];
+}
+std::string select_card_number(sqlite3* db,int cid){
+    Stmt q(db,"SELECT c.card_number,c.status,c.expires_at,t.name,a.account_number FROM cards c JOIN accounts a ON a.id=c.account_id JOIN account_types t ON t.id=a.account_type_id WHERE a.client_id=? ORDER BY c.id");q.integer(1,cid);
+    std::vector<std::string> numbers;std::vector<std::vector<std::string>> rows;
+    while(q.row()){numbers.push_back(q.s(0));rows.push_back({std::to_string(numbers.size()),q.s(3),q.s(0),q.s(4),q.s(1),q.s(2)});}
+    if(rows.empty()){std::cout<<"У клиента нет карт.\n";return{};}
+    std::cout<<"\nКарты клиента\n";print_table({"№","Тип счёта","Номер карты","Счёт","Статус","Действует до"},rows);
+    const auto selected=number("Выберите карту (0 — назад): ");
+    if(selected==0)return{};
+    if(selected>numbers.size())throw std::runtime_error("Неверный номер карты в списке");
+    return numbers[static_cast<std::size_t>(selected-1)];
+}
 int account_type_id(sqlite3* db,const std::string& code){Stmt q(db,"SELECT id FROM account_types WHERE code=?");q.text(1,code);if(!q.row())throw std::runtime_error("Неизвестный тип счёта");return static_cast<int>(q.n(0));}
 std::string account_type_name(const std::string& c){if(c=="current")return"Текущий";if(c=="savings")return"Накопительный";if(c=="deposit")return"Депозитный";return"Кредитный";}
 void print_accounts(sqlite3* db,int cid){Stmt q(db,"SELECT a.account_number,t.name,a.balance_kopecks,a.status FROM accounts a JOIN account_types t ON t.id=a.account_type_id WHERE a.client_id=? ORDER BY a.id");q.integer(1,cid);std::cout<<"\nСчета клиента:\n";while(q.row())std::cout<<q.s(0)<<" | "<<q.s(1)<<" | "<<money(q.n(2))<<" | "<<q.s(3)<<'\n';}
