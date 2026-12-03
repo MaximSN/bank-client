@@ -20,6 +20,7 @@ Database::Database(const Config& config) {
     if (sqlite3_open_v2(config.database_path.c_str(), &db_, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK)
         throw std::runtime_error("Не удалось открыть базу данных SQLite");
     sqlite3_busy_timeout(db_, 5000);
+    execute(db_, "PRAGMA journal_mode=WAL;");
     execute(db_, "PRAGMA foreign_keys=ON;");
     initialize(config);
 }
