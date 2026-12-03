@@ -25,16 +25,54 @@
 
 namespace {
 struct EndOfInput {};
+bool valid_utf8(const std::string& value) {
+    const auto* data = reinterpret_cast<const unsigned char*>(value.data());
+    std::size_t i = 0;
+    while (i < value.size()) {
+        const unsigned char c = data[i];
+        if (c <= 0x7F) { ++i; continue; }
+        if (c >= 0xC2 && c <= 0xDF) {
+            if (i + 1 >= value.size() || (data[i + 1] & 0xC0) != 0x80) return false;
+            i += 2; continue;
+        }
+        if (c >= 0xE0 && c <= 0xEF) {
+            if (i + 2 >= value.size()) return false;
+            const unsigned char c1 = data[i + 1], c2 = data[i + 2];
+            if ((c2 & 0xC0) != 0x80) return false;
+            if (c == 0xE0) { if (c1 < 0xA0 || c1 > 0xBF) return false; }
+            else if (c == 0xED) { if (c1 < 0x80 || c1 > 0x9F) return false; }
+            else if ((c1 & 0xC0) != 0x80) return false;
+            i += 3; continue;
+        }
+        if (c >= 0xF0 && c <= 0xF4) {
+            if (i + 3 >= value.size()) return false;
+            const unsigned char c1 = data[i + 1];
+            if ((data[i + 2] & 0xC0) != 0x80 || (data[i + 3] & 0xC0) != 0x80) return false;
+            if (c == 0xF0) { if (c1 < 0x90 || c1 > 0xBF) return false; }
+            else if (c == 0xF4) { if (c1 < 0x80 || c1 > 0x8F) return false; }
+            else if ((c1 & 0xC0) != 0x80) return false;
+            i += 4; continue;
+        }
+        return false;
+    }
+    return true;
+}
+std::string trim_input(std::string value) {
+    const auto first = value.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return {};
+    const auto last = value.find_last_not_of(" \t\r\n");
+    return value.substr(first, last - first + 1);
+}
 struct Stmt {
     sqlite3_stmt* p{};
     Stmt(sqlite3* db, const char* sql) { if (sqlite3_prepare_v2(db, sql, -1, &p, nullptr) != SQLITE_OK) throw std::runtime_error(sqlite3_errmsg(db)); }
     ~Stmt(){ if(p) sqlite3_finalize(p); }
     Stmt(const Stmt&)=delete; Stmt& operator=(const Stmt&)=delete;
-    void text(int i,const std::string& v){ sqlite3_bind_text(p,i,v.c_str(),-1,SQLITE_TRANSIENT); }
+    void text(int i,const std::string& v){ if(!valid_utf8(v)) throw std::runtime_error("Текст содержит некорректную последовательность UTF-8."); sqlite3_bind_text(p,i,v.c_str(),-1,SQLITE_TRANSIENT); }
     void integer(int i,long long v){ sqlite3_bind_int64(p,i,v); }
     bool row(){ return sqlite3_step(p)==SQLITE_ROW; }
     void done(){ if(sqlite3_step(p)!=SQLITE_DONE) throw std::runtime_error(sqlite3_errmsg(sqlite3_db_handle(p))); }
-    std::string s(int i) const { auto v=sqlite3_column_text(p,i); return v?reinterpret_cast<const char*>(v):""; }
+    std::string s(int i) const { auto v=sqlite3_column_text(p,i); if(!v)return ""; const auto* value=reinterpret_cast<const char*>(v); const int size=sqlite3_column_bytes(p,i); std::string result(value,static_cast<std::size_t>(size)); return valid_utf8(result)?result:"[некорректный UTF-8]"; }
     long long n(int i) const { return sqlite3_column_int64(p,i); }
 };
 void log_technical(const std::string& message){try{std::filesystem::create_directories("data");std::ofstream f("data/bank-client-errors.log",std::ios::app);if(f){const auto t=std::time(nullptr);char stamp[32];std::tm tm{};
@@ -55,14 +93,14 @@ public:
     Transaction& operator=(const Transaction&)=delete;
     void commit() { exec(db_,"COMMIT"); active_=false; }
 };
-std::string ask(const std::string& prompt){ std::cout<<prompt; std::string v; if(!std::getline(std::cin,v))throw EndOfInput{}; return v; }
-std::string ask_secret(const std::string& prompt){std::cout<<prompt;std::string value;
+std::string ask(const std::string& prompt){ for(;;){ std::cout<<prompt; std::string value; if(!std::getline(std::cin,value))throw EndOfInput{}; if(!valid_utf8(value)){std::cout<<"Ввод содержит некорректный UTF-8. Повторите ввод.\\n";continue;} return trim_input(std::move(value)); } }
+std::string ask_secret(const std::string& prompt){for(;;){std::cout<<prompt;std::string value;
 #ifdef _WIN32
 for(;;){int c=_getch();if(c=='\r'||c=='\n'){std::cout<<'\n';break;}if(c==8){if(!value.empty())value.pop_back();continue;}if(c>=32&&c<=126)value.push_back(static_cast<char>(c));}
 #else
 termios old_state{},new_state{};bool changed=tcgetattr(STDIN_FILENO,&old_state)==0;if(changed){new_state=old_state;new_state.c_lflag&=static_cast<tcflag_t>(~ECHO);tcsetattr(STDIN_FILENO,TCSAFLUSH,&new_state);}bool received=static_cast<bool>(std::getline(std::cin,value));if(changed){tcsetattr(STDIN_FILENO,TCSAFLUSH,&old_state);std::cout<<'\n';}if(!received)throw EndOfInput{};
 #endif
-return value;}
+if(!valid_utf8(value)){std::cout<<"Ввод содержит некорректный UTF-8. Повторите ввод.\\n";continue;}return value;}}
 long long number(const std::string& prompt,long long min=0){ for(;;){auto s=ask(prompt); try{std::size_t p=0; auto n=std::stoll(s,&p); if(p==s.size()&&n>=min)return n;}catch(...){} std::cout<<"Введите целое число не меньше "<<min<<".\n";} }
 std::string money(long long k){std::ostringstream o;const auto v=k<0?static_cast<std::uint64_t>(-(k+1))+1:static_cast<std::uint64_t>(k);if(k<0)o<<'-';o<<v/100<<','<<std::setw(2)<<std::setfill('0')<<v%100<<" RUB";return o.str();}
 long long parse_money_value(const std::string& s){auto dot=s.find_first_of(".,");std::string whole=dot==std::string::npos?s:s.substr(0,dot);std::string frac=dot==std::string::npos?"":s.substr(dot+1);if(whole.empty()||frac.size()>2||(!frac.empty()&&!std::all_of(frac.begin(),frac.end(),[](unsigned char c){return std::isdigit(c);}))||!std::all_of(whole.begin(),whole.end(),[](unsigned char c){return std::isdigit(c);}))throw std::runtime_error("Некорректная денежная сумма");long long rub=std::stoll(whole);long long kop=frac.empty()?0:std::stoll(frac)*(frac.size()==1?10:1);if(rub>(std::numeric_limits<long long>::max()-kop)/100)throw std::runtime_error("Слишком большая сумма");return rub*100+kop;}
@@ -272,8 +310,7 @@ void create_transaction(sqlite3* db,const UserInfo& u,int cid){
     }
 
     std::cout<<"\nПроверка операции\nТип: "<<type<<"\nСумма: "<<money(value)<<"\nСчёт списания: "<<(src?preliminary_source.number:"—")<<"\nСчёт зачисления: "<<(dst?preliminary_destination.number:"—")<<"\nПолучатель: "<<(details.empty()?"—":details)<<"\nОписание: "<<desc<<"\nПодтвердить выполнение? (да/нет): ";
-    std::string confirm;
-    if(!std::getline(std::cin,confirm))throw EndOfInput{};
+    std::string confirm=ask("");
     const bool approved=confirm=="да"||confirm=="д"||confirm=="yes";
 
     Transaction tx(db);
