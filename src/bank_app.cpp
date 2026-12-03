@@ -256,58 +256,130 @@ void create_transaction(sqlite3* db,const UserInfo& u,int cid){
     else if(choice==3||choice==4){dest=ask(choice==3?"Ваш счёт-получатель: ":"Номер счёта получателя: ");auto b=get_account(db,dest);dst=b.id;}
     else {details=ask(choice==5?"Номер карты получателя (тестовый платёж): ":"Реквизиты получателя: ");if(details.empty())throw std::runtime_error("Реквизиты обязательны");}
     desc=ask("Назначение/описание (необязательно): ");
-    exec(db,"BEGIN IMMEDIATE");
-    try {
-        Account source_account{},destination_account{},policy_account{};
-        if(src)source_account=get_account(db,source);
-        if(dst)destination_account=get_account(db,dest);
-        policy_account=src?source_account:destination_account;
-        auto reject=[&](const std::string& reason){
-            Stmt ins(db,"INSERT INTO transactions(type,amount_kopecks,source_account_id,destination_account_id,initiator_user_id,client_id,recipient_details,status,description,rejection_reason) VALUES(?,?,?,?,?,?,?,'rejected',?,?)");
-            ins.text(1,type);ins.integer(2,value);if(src)ins.integer(3,src);else sqlite3_bind_null(ins.p,3);if(dst)ins.integer(4,dst);else sqlite3_bind_null(ins.p,4);ins.integer(5,u.id);ins.integer(6,cid);if(details.empty())sqlite3_bind_null(ins.p,7);else ins.text(7,details);ins.text(8,desc);ins.text(9,reason);ins.done();
-            log_action(db,u.id,"transaction."+type,"Операция отклонена: "+reason);exec(db,"COMMIT");throw RejectedTransaction(reason);
-        };
-        if(policy_account.client!=cid)reject("Счёт не принадлежит выбранному клиенту");
-        if(policy_account.status!="active")reject("Счёт не активен");
-        if(src&&source_account.balance<value&&!source_account.allow_negative)reject("Недостаточно средств");
-        if(choice==5){Stmt active_card(db,"SELECT 1 FROM cards WHERE account_id=? AND status='active' AND date(expires_at)>=date('now')");active_card.integer(1,src);if(!active_card.row())reject("Для оплаты картой нужна активная и неистёкшая карта этого счёта");}
-        if(dst&&destination_account.status!="active")reject("Счёт получателя не активен");
-        if(choice==3&&destination_account.client!=cid)reject("Для перевода между своими счетами укажите свой счёт");
-        if(choice==4&&destination_account.client==cid)reject("Для собственного перевода выберите пункт 3");
-        const std::string opcode="transaction."+type;
-        if(!allowed(db,u.role_id,opcode))reject("Недостаточно прав для этой операции");
-        Stmt typeop(db,"SELECT 1 FROM account_type_operations x JOIN account_types t ON t.id=x.account_type_id JOIN operations o ON o.id=x.operation_id WHERE t.code=? AND o.code=?");
-        typeop.text(1,policy_account.type);typeop.text(2,opcode);
-        if(!typeop.row())reject("Операция запрещена для данного типа счёта");
-        if(dst&&src){Stmt destination_typeop(db,"SELECT 1 FROM account_type_operations x JOIN account_types t ON t.id=x.account_type_id JOIN operations o ON o.id=x.operation_id WHERE t.id=(SELECT account_type_id FROM accounts WHERE id=?) AND o.code=?");destination_typeop.integer(1,dst);destination_typeop.text(2,opcode);if(!destination_typeop.row())reject("Тип счёта получателя не поддерживает этот вид перевода");}
-        bool limit_override=policy_account.max_op>0&&value>policy_account.max_op;
-        if(src&&choice==2&&source_account.daily_withdraw==0)reject("Списание запрещено нулевым суточным лимитом этого типа счёта");
-        if(src&&(choice==3||choice==4||choice==5||choice==6)&&source_account.daily_transfer==0)reject("Переводы и платежи запрещены нулевым суточным лимитом этого типа счёта");
-        if(src&&choice==2&&source_account.daily_withdraw>0&&daily_sum(db,cid,policy_account.type,"withdraw")+value>source_account.daily_withdraw)limit_override=true;
-        if(src&&(choice==3||choice==4||choice==5||choice==6)&&source_account.daily_transfer>0&&daily_sum(db,cid,policy_account.type,"transfer")+value>source_account.daily_transfer)limit_override=true;
-        std::string override_reason;
-        if(limit_override&&u.role_code!="employee")reject("Превышен лимит операции");
-        if(limit_override){override_reason=ask("Причина обхода лимита (обязательно): ");if(override_reason.empty())reject("Не указана причина обхода лимита");}
-        if(!override_reason.empty())desc+=" [Обход лимита сотрудником: "+override_reason+"]";
-        Stmt ins(db,"INSERT INTO transactions(type,amount_kopecks,source_account_id,destination_account_id,initiator_user_id,client_id,recipient_details,status,description) VALUES(?,?,?,?,?,?,?,'created',?)");
-        ins.text(1,type);ins.integer(2,value);if(src)ins.integer(3,src);else sqlite3_bind_null(ins.p,3);if(dst)ins.integer(4,dst);else sqlite3_bind_null(ins.p,4);ins.integer(5,u.id);ins.integer(6,cid);if(details.empty())sqlite3_bind_null(ins.p,7);else ins.text(7,details);ins.text(8,desc);ins.done();
-        const auto id=sqlite3_last_insert_rowid(db);
-        std::cout<<"\nПроверка операции №"<<id<<"\nТип: "<<type<<"\nСумма: "<<money(value)<<"\nСчёт списания: "<<(src?source_account.number:"—")<<"\nСчёт зачисления: "<<(dst?destination_account.number:"—")<<"\nПолучатель: "<<(details.empty()?"—":details)<<"\nОписание: "<<desc<<"\nПодтвердить выполнение? (да/нет): ";
-        std::string confirm;std::getline(std::cin,confirm);
-        if(confirm=="да"||confirm=="д"||confirm=="yes"){
-            if(src){Stmt x(db,"UPDATE accounts SET balance_kopecks=balance_kopecks-? WHERE id=?");x.integer(1,value);x.integer(2,src);x.done();}
-            if(dst){Stmt x(db,"UPDATE accounts SET balance_kopecks=balance_kopecks+? WHERE id=?");x.integer(1,value);x.integer(2,dst);x.done();}
-            Stmt x(db,"UPDATE transactions SET status='completed',completed_at=CURRENT_TIMESTAMP WHERE id=?");x.integer(1,id);x.done();
-            std::cout<<"Операция выполнена.\n";
-        }else{
-            if(!allowed(db,u.role_id,"transaction.cancel"))reject("Нет права отменять созданную операцию");
-            Stmt x(db,"UPDATE transactions SET status='cancelled' WHERE id=? AND status='created'");x.integer(1,id);x.done();
-            std::cout<<"Операция отменена.\n";
-        }
-        log_action(db,u.id,"transaction."+type,"Обработана операция №"+std::to_string(id));
-        exec(db,"COMMIT");
-    } catch(const RejectedTransaction&) { throw; }
-      catch(...) { exec(db,"ROLLBACK"); throw; }
+
+    Account preliminary_source{},preliminary_destination{},preliminary_policy{};
+    if(src)preliminary_source=get_account(db,source);
+    if(dst)preliminary_destination=get_account(db,dest);
+    preliminary_policy=src?preliminary_source:preliminary_destination;
+    bool preliminary_override=preliminary_policy.max_op>0&&value>preliminary_policy.max_op;
+    if(src&&choice==2&&preliminary_source.daily_withdraw>0&&daily_sum(db,cid,preliminary_policy.type,"withdraw")+value>preliminary_source.daily_withdraw)preliminary_override=true;
+    if(src&&(choice==3||choice==4||choice==5||choice==6)&&preliminary_source.daily_transfer>0&&daily_sum(db,cid,preliminary_policy.type,"transfer")+value>preliminary_source.daily_transfer)preliminary_override=true;
+    std::string override_reason;
+    if(preliminary_override&&u.role_code=="employee"){
+        override_reason=ask("Причина обхода лимита (обязательно): ");
+        if(override_reason.empty())throw std::runtime_error("Не указана причина обхода лимита");
+    }
+
+    std::cout<<"\nПроверка операции\nТип: "<<type<<"\nСумма: "<<money(value)<<"\nСчёт списания: "<<(src?preliminary_source.number:"—")<<"\nСчёт зачисления: "<<(dst?preliminary_destination.number:"—")<<"\nПолучатель: "<<(details.empty()?"—":details)<<"\nОписание: "<<desc<<"\nПодтвердить выполнение? (да/нет): ";
+    std::string confirm;
+    if(!std::getline(std::cin,confirm))throw EndOfInput{};
+    const bool approved=confirm=="да"||confirm=="д"||confirm=="yes";
+
+    Transaction tx(db);
+    Account source_account{},destination_account{},policy_account{};
+    if(src)source_account=get_account(db,source);
+    if(dst)destination_account=get_account(db,dest);
+    policy_account=src?source_account:destination_account;
+    auto reject=[&](const std::string& reason){
+        Stmt ins(db,"INSERT INTO transactions(type,amount_kopecks,source_account_id,destination_account_id,initiator_user_id,client_id,recipient_details,status,description,rejection_reason) VALUES(?,?,?,?,?,?,?,'rejected',?,?)");
+        ins.text(1,type);ins.integer(2,value);if(src)ins.integer(3,src);else sqlite3_bind_null(ins.p,3);if(dst)ins.integer(4,dst);else sqlite3_bind_null(ins.p,4);ins.integer(5,u.id);ins.integer(6,cid);if(details.empty())sqlite3_bind_null(ins.p,7);else ins.text(7,details);ins.text(8,desc);ins.text(9,reason);ins.done();
+        log_action(db,u.id,"transaction."+type,"Операция отклонена: "+reason);
+        tx.commit();
+        throw RejectedTransaction(reason);
+    };
+    if(policy_account.client!=cid)reject("Счёт не принадлежит выбранному клиенту");
+    if(policy_account.status!="active")reject("Счёт не активен");
+    if(src&&source_account.balance<value&&!source_account.allow_negative)reject("Недостаточно средств");
+    if(choice==5){Stmt active_card(db,"SELECT 1 FROM cards WHERE account_id=? AND status='active' AND date(expires_at)>=date('now')");active_card.integer(1,src);if(!active_card.row())reject("Для оплаты картой нужна активная и неистёкшая карта этого счёта");}
+    if(dst&&destination_account.status!="active")reject("Счёт получателя не активен");
+    if(choice==3&&destination_account.client!=cid)reject("Для перевода между своими счетами укажите свой счёт");
+    if(choice==4&&destination_account.client==cid)reject("Для собственного перевода выберите пункт 3");
+    const std::string opcode="transaction."+type;
+    if(!allowed(db,u.role_id,opcode))reject("Недостаточно прав для этой операции");
+    Stmt typeop(db,"SELECT 1 FROM account_type_operations x JOIN account_types t ON t.id=x.account_type_id JOIN operations o ON o.id=x.operation_id WHERE t.code=? AND o.code=?");
+    typeop.text(1,policy_account.type);typeop.text(2,opcode);
+    if(!typeop.row())reject("Операция запрещена для данного типа счёта");
+    if(dst&&src){Stmt destination_typeop(db,"SELECT 1 FROM account_type_operations x JOIN account_types t ON t.id=x.account_type_id JOIN operations o ON o.id=x.operation_id WHERE t.id=(SELECT account_type_id FROM accounts WHERE id=?) AND o.code=?");destination_typeop.integer(1,dst);destination_typeop.text(2,opcode);if(!destination_typeop.row())reject("Тип счёта получателя не поддерживает этот вид перевода");}
+    bool limit_override=policy_account.max_op>0&&value>policy_account.max_op;
+    if(src&&choice==2&&source_account.daily_withdraw==0)reject("Списание запрещено нулевым суточным лимитом этого типа счёта");
+    if(src&&(choice==3||choice==4||choice==5||choice==6)&&source_account.daily_transfer==0)reject("Переводы и платежи запрещены нулевым суточным лимитом этого типа счёта");
+    if(src&&choice==2&&source_account.daily_withdraw>0&&daily_sum(db,cid,policy_account.type,"withdraw")+value>source_account.daily_withdraw)limit_override=true;
+    if(src&&(choice==3||choice==4||choice==5||choice==6)&&source_account.daily_transfer>0&&daily_sum(db,cid,policy_account.type,"transfer")+value>source_account.daily_transfer)limit_override=true;
+    if(limit_override&&u.role_code!="employee")reject("Превышен лимит операции");
+    if(limit_override&&override_reason.empty())throw std::runtime_error("Лимит изменился после предварительной проверки. Повторите операцию и укажите причину обхода лимита.");
+    if(!override_reason.empty())desc+=" [Обход лимита сотрудником: "+override_reason+"]";
+
+    Stmt ins(db,"INSERT INTO transactions(type,amount_kopecks,source_account_id,destination_account_id,initiator_user_id,client_id,recipient_details,status,description) VALUES(?,?,?,?,?,?,?,'created',?)");
+    ins.text(1,type);ins.integer(2,value);if(src)ins.integer(3,src);else sqlite3_bind_null(ins.p,3);if(dst)ins.integer(4,dst);else sqlite3_bind_null(ins.p,4);ins.integer(5,u.id);ins.integer(6,cid);if(details.empty())sqlite3_bind_null(ins.p,7);else ins.text(7,details);ins.text(8,desc);ins.done();
+    const auto id=sqlite3_last_insert_rowid(db);
+    if(approved){
+        if(src){Stmt x(db,"UPDATE accounts SET balance_kopecks=balance_kopecks-? WHERE id=?");x.integer(1,value);x.integer(2,src);x.done();}
+        if(dst){Stmt x(db,"UPDATE accounts SET balance_kopecks=balance_kopecks+? WHERE id=?");x.integer(1,value);x.integer(2,dst);x.done();}
+        Stmt x(db,"UPDATE transactions SET status='completed',completed_at=CURRENT_TIMESTAMP WHERE id=? AND status='created'");x.integer(1,id);x.done();
+        if(sqlite3_changes(db)!=1)throw std::runtime_error("Не удалось завершить операцию");
+        std::cout<<"Операция выполнена.\n";
+    }else{
+        if(!allowed(db,u.role_id,"transaction.cancel"))reject("Нет права отменять созданную операцию");
+        Stmt x(db,"UPDATE transactions SET status='cancelled' WHERE id=? AND status='created'");x.integer(1,id);x.done();
+        if(sqlite3_changes(db)!=1)throw std::runtime_error("Не удалось отменить операцию");
+        std::cout<<"Операция отменена.\n";
+    }
+    log_action(db,u.id,"transaction."+type,"Обработана операция №"+std::to_string(id));
+    tx.commit();
+}
+
+void cancel_pending_transactions(sqlite3* db,const UserInfo& u,int cid){
+    require_allowed(db,u,"transaction.cancel");
+    Stmt q(db,"SELECT id,type,amount_kopecks,created_at,COALESCE(description,'') FROM transactions WHERE status='created' AND ((?='client' AND client_id=? AND initiator_user_id=?) OR (?='employee' AND initiator_user_id=?)) ORDER BY id");
+    q.text(1,u.role_code);q.integer(2,cid);q.integer(3,u.id);q.text(4,u.role_code);q.integer(5,u.id);
+    std::vector<long long> ids;
+    std::cout<<"ID | Тип | Сумма | Дата | Описание\n";
+    while(q.row()){ids.push_back(q.n(0));std::cout<<q.n(0)<<" | "<<q.s(1)<<" | "<<money(q.n(2))<<" | "<<q.s(3)<<" | "<<q.s(4)<<'\\n';}
+    if(ids.empty()){std::cout<<"Нет созданных операций для отмены.\n";return;}
+    auto id=number("ID операции для отмены (0 — назад): ");
+    if(!id)return;
+    Transaction tx(db);
+    require_allowed(db,u,"transaction.cancel");
+    Stmt update(db,"UPDATE transactions SET status='cancelled' WHERE id=? AND status='created' AND ((?='client' AND client_id=? AND initiator_user_id=?) OR (?='employee' AND initiator_user_id=?))");
+    update.integer(1,id);update.text(2,u.role_code);update.integer(3,cid);update.integer(4,u.id);update.text(5,u.role_code);update.integer(6,u.id);update.done();
+    if(sqlite3_changes(db)!=1)throw std::runtime_error("Операция не найдена или её нельзя отменить");
+    log_action(db,u.id,"transaction.cancel","Отменена созданная операция №"+std::to_string(id));
+    tx.commit();
+    std::cout<<"Операция отменена.\n";
+}
+
+void reverse_transaction(sqlite3* db,const UserInfo& u){
+    require_allowed(db,u,"transaction.reverse");
+    auto id=number("ID выполненной операции для сторнирования: ",1);
+    Transaction tx(db);
+    require_allowed(db,u,"transaction.reverse");
+    Stmt q(db,"SELECT amount_kopecks,source_account_id,destination_account_id,client_id,type,status FROM transactions WHERE id=?");
+    q.integer(1,id);
+    if(!q.row()||q.s(5)!="completed"||q.s(4)=="reversal")throw std::runtime_error("Выполненная операция не найдена");
+    Stmt prior(db,"SELECT 1 FROM transactions WHERE reversal_of_id=?");
+    prior.integer(1,id);
+    if(prior.row())throw std::runtime_error("Операция уже сторнирована");
+    auto value=q.n(0);
+    int src=static_cast<int>(q.n(1)),dst=static_cast<int>(q.n(2)),cid=static_cast<int>(q.n(3));
+    if(src==0&&dst==0)throw std::runtime_error("Невозможно автоматически сторнировать внешнюю операцию без счёта");
+    int reverse_src=dst,reverse_dst=src;
+    if(reverse_src){
+        Stmt b(db,"SELECT balance_kopecks,status FROM accounts WHERE id=?");
+        b.integer(1,reverse_src);
+        if(!b.row()||b.s(1)!="active"||b.n(0)<value)throw std::runtime_error("На счёте получателя недостаточно средств или счёт не активен");
+    }
+    if(reverse_dst){
+        Stmt b(db,"SELECT status FROM accounts WHERE id=?");
+        b.integer(1,reverse_dst);
+        if(!b.row()||b.s(0)!="active")throw std::runtime_error("Счёт для возврата не активен");
+    }
+    if(reverse_src){Stmt x(db,"UPDATE accounts SET balance_kopecks=balance_kopecks-? WHERE id=?");x.integer(1,value);x.integer(2,reverse_src);x.done();}
+    if(reverse_dst){Stmt x(db,"UPDATE accounts SET balance_kopecks=balance_kopecks+? WHERE id=?");x.integer(1,value);x.integer(2,reverse_dst);x.done();}
+    Stmt ins(db,"INSERT INTO transactions(type,amount_kopecks,source_account_id,destination_account_id,initiator_user_id,client_id,reversal_of_id,status,description,completed_at) VALUES('reversal',?,?,?,?,?,?,'completed',?,CURRENT_TIMESTAMP)");
+    ins.integer(1,value);if(reverse_src)ins.integer(2,reverse_src);else sqlite3_bind_null(ins.p,2);if(reverse_dst)ins.integer(3,reverse_dst);else sqlite3_bind_null(ins.p,3);ins.integer(4,u.id);ins.integer(5,cid);ins.integer(6,id);ins.text(7,"Сторнирование операции №"+std::to_string(id));ins.done();
+    log_action(db,u.id,"transaction.reverse","Сторнирована операция №"+std::to_string(id));
+    tx.commit();
+    std::cout<<"Создана обратная операция.\n";
 }
 
 void change_password(sqlite3* db,const UserInfo& u){require_allowed(db,u,"user.change_password");auto old=ask_secret("Текущий пароль: ");Stmt q(db,"SELECT password_hash FROM users WHERE id=?");q.integer(1,u.id);if(!q.row()||!verify_password(old,q.s(0)))throw std::runtime_error("Неверный текущий пароль");auto p=ask_secret("Новый пароль: ");if(!strong_password(p))throw std::runtime_error("Пароль должен содержать минимум 8 символов, верхний и нижний регистр, цифру и спецсимвол");auto h=hash_password(p);Stmt x(db,"UPDATE users SET password_hash=?,must_change_password=0,failed_login_attempts=0 WHERE id=?");x.text(1,h);x.integer(2,u.id);x.done();log_action(db,u.id,"user.change_password","Пользователь изменил пароль");std::cout<<"Пароль изменён.\n";}
