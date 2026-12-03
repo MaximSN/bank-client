@@ -45,6 +45,16 @@ localtime_r(&t,&tm);
 #endif
 std::strftime(stamp,sizeof(stamp),"%Y-%m-%d %H:%M:%S",&tm);f<<stamp<<" ERROR: "<<message<<'\n';}}catch(...) {}}
 void exec(sqlite3* db,const char* sql){ char* e=nullptr; if(sqlite3_exec(db,sql,nullptr,nullptr,&e)!=SQLITE_OK){std::string m=e?e:"SQLite error";sqlite3_free(e);throw std::runtime_error(m);} }
+class Transaction {
+    sqlite3* db_;
+    bool active_{true};
+public:
+    explicit Transaction(sqlite3* db) : db_(db) { exec(db_,"BEGIN IMMEDIATE"); }
+    ~Transaction() { if(active_) sqlite3_exec(db_,"ROLLBACK",nullptr,nullptr,nullptr); }
+    Transaction(const Transaction&)=delete;
+    Transaction& operator=(const Transaction&)=delete;
+    void commit() { exec(db_,"COMMIT"); active_=false; }
+};
 std::string ask(const std::string& prompt){ std::cout<<prompt; std::string v; if(!std::getline(std::cin,v))throw EndOfInput{}; return v; }
 std::string ask_secret(const std::string& prompt){std::cout<<prompt;std::string value;
 #ifdef _WIN32
