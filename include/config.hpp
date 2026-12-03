@@ -16,6 +16,7 @@ struct Config {
     std::string admin_login;
     std::string admin_password;
     std::map<std::string, AccountPolicy> account_policies;
+    std::string menu_json;
 };
 
 Config load_config(const std::string& path);

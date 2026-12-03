@@ -14,6 +14,7 @@ add_executable(bank-client
     src/database.cpp
     src/auth.cpp
     src/bank_app.cpp
+    src/menu.cpp
 )
 
 target_include_directories(bank-client PRIVATE include)
