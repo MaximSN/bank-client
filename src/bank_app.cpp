@@ -193,7 +193,7 @@ std::string select_card_number(sqlite3* db,int cid){
 }
 int account_type_id(sqlite3* db,const std::string& code){Stmt q(db,"SELECT id FROM account_types WHERE code=?");q.text(1,code);if(!q.row())throw std::runtime_error("Неизвестный тип счёта");return static_cast<int>(q.n(0));}
 std::string account_type_name(const std::string& c){if(c=="current")return"Текущий";if(c=="savings")return"Накопительный";if(c=="deposit")return"Депозитный";return"Кредитный";}
-void print_accounts(sqlite3* db,int cid){Stmt q(db,"SELECT a.account_number,t.name,a.balance_kopecks,a.status FROM accounts a JOIN account_types t ON t.id=a.account_type_id WHERE a.client_id=? ORDER BY a.id");q.integer(1,cid);std::cout<<"\nСчета клиента:\n";while(q.row())std::cout<<q.s(0)<<" | "<<q.s(1)<<" | "<<money(q.n(2))<<" | "<<q.s(3)<<'\n';}
+void print_accounts(sqlite3* db,int cid){Stmt q(db,"SELECT a.account_number,t.name,a.balance_kopecks,a.status FROM accounts a JOIN account_types t ON t.id=a.account_type_id WHERE a.client_id=? ORDER BY a.id");q.integer(1,cid);std::vector<std::vector<std::string>> rows;while(q.row())rows.push_back({q.s(0),q.s(1),money(q.n(2)),q.s(3)});std::cout<<"\nСчета клиента:\n";if(rows.empty())std::cout<<"Нет счетов.\n";else print_table({"Номер счёта","Тип","Баланс","Статус"},rows);}
 void show_client(sqlite3* db,int cid){Stmt q(db,"SELECT c.full_name,c.birth_date,c.phone,c.email,u.login,u.status,u.created_at FROM clients c JOIN users u ON u.id=c.user_id WHERE c.id=?");q.integer(1,cid);if(!q.row())throw std::runtime_error("Карточка клиента не найдена");std::cout<<"\nФИО: "<<q.s(0)<<"\nДата рождения: "<<q.s(1)<<"\nТелефон: "<<q.s(2)<<"\nEmail: "<<q.s(3)<<"\nЛогин: "<<q.s(4)<<"\nСтатус учётной записи: "<<q.s(5)<<"\nСоздана: "<<q.s(6)<<"\n";print_accounts(db,cid);Stmt cards(db,"SELECT c.card_number,c.status,c.expires_at,COALESCE(c.block_reason,''),COALESCE(c.block_description,''),COALESCE(u.login,'') FROM cards c JOIN accounts a ON a.id=c.account_id LEFT JOIN users u ON u.id=c.blocked_by_user_id WHERE a.client_id=? ORDER BY c.id");cards.integer(1,cid);std::cout<<"\nКарты клиента:\n";while(cards.row()){std::cout<<cards.s(0)<<" | "<<cards.s(1)<<" | действует до "<<cards.s(2);if(cards.s(1)=="blocked")std::cout<<" | причина: "<<cards.s(4)<<" | инициатор: "<<cards.s(5);std::cout<<'\n';}}
 void list_history(sqlite3* db,int cid,bool all){(void)all;auto from=ask("Дата с ГГГГ-ММ-ДД (Enter — без фильтра): ");auto to=ask("Дата по ГГГГ-ММ-ДД (Enter — без фильтра): ");auto type=ask("Тип (deposit/withdraw/transfer_own/transfer_internal/external_card/external_details/reversal; Enter — все): ");auto status=ask("Статус (created/completed/rejected/cancelled; Enter — все): ");auto minv=ask("Минимальная сумма RUB (Enter — без ограничения): ");auto maxv=ask("Максимальная сумма RUB (Enter — без ограничения): ");auto account=ask("Номер счёта (частично; Enter — все): ");std::string sql="SELECT DISTINCT x.id,x.type,x.amount_kopecks,x.status,datetime(x.created_at,'localtime'),COALESCE(a.account_number,''),COALESCE(b.account_number,''),COALESCE(x.description,''),COALESCE(x.rejection_reason,''),COALESCE(x.recipient_details,'') FROM transactions x LEFT JOIN accounts a ON a.id=x.source_account_id LEFT JOIN accounts b ON b.id=x.destination_account_id WHERE (x.client_id=? OR EXISTS(SELECT 1 FROM accounts own WHERE own.client_id=? AND (own.id=x.source_account_id OR own.id=x.destination_account_id))) AND (?='' OR date(x.created_at,'localtime')>=date(?)) AND (?='' OR date(x.created_at,'localtime')<=date(?)) AND (?='' OR x.type=?) AND (?='' OR x.status=?) AND (?='' OR x.amount_kopecks>=?) AND (?='' OR x.amount_kopecks<=?) AND (?='' OR COALESCE(a.account_number,'') LIKE '%'||?||'%' OR COALESCE(b.account_number,'') LIKE '%'||?||'%') ORDER BY x.id DESC";Stmt q(db,sql.c_str());int i=1;q.integer(i++,cid);q.integer(i++,cid);q.text(i++,from);q.text(i++,from);q.text(i++,to);q.text(i++,to);q.text(i++,type);q.text(i++,type);q.text(i++,status);q.text(i++,status);q.text(i++,minv);q.integer(i++,minv.empty()?0:parse_money_value(minv));q.text(i++,maxv);q.integer(i++,maxv.empty()?0:parse_money_value(maxv));q.text(i++,account);q.text(i++,account);q.text(i++,account);std::cout<<"\nID | Тип | Сумма | Статус | Дата | Счёт-источник | Счёт-получатель | Описание | Причина отказа | Реквизиты\n";while(q.row())std::cout<<q.n(0)<<" | "<<q.s(1)<<" | "<<money(q.n(2))<<" | "<<q.s(3)<<" | "<<q.s(4)<<" | "<<q.s(5)<<" | "<<q.s(6)<<" | "<<q.s(7)<<" | "<<q.s(8)<<" | "<<q.s(9)<<'\n';}
 
@@ -229,7 +229,7 @@ void issue_card(sqlite3* db,const UserInfo& u,int cid){
     if(u.role_code!="employee")throw std::runtime_error("Выпуск карт выполняет сотрудник");
     require_allowed(db,u,"card.issue");
     print_accounts(db,cid);
-    auto num=ask("Номер счёта для выпуска дебетовой карты: ");
+    auto num=select_account_number(db,cid,"Счета клиента для выпуска карты",true);if(num.empty())return;
     auto card="4"+random_digits(15);
     Transaction tx(db);
     require_allowed(db,u,"card.issue");
@@ -244,14 +244,14 @@ void issue_card(sqlite3* db,const UserInfo& u,int cid){
     tx.commit();
     std::cout<<"Карта выпущена: "<<card<<" (тестовый номер)\n";
 }
-void set_account_status(sqlite3* db,const UserInfo& u){
+void set_account_status(sqlite3* db,const UserInfo& u,int cid){
     if(u.role_code!="employee")throw std::runtime_error("Управление счетами выполняет сотрудник");
     auto op=ask("1 — заблокировать, 2 — разблокировать, 3 — закрыть: ");
     if(op=="3")require_allowed(db,u,"account.close");
     else if(op=="1")require_allowed(db,u,"account.block");
     else if(op=="2")require_allowed(db,u,"account.unblock");
     else throw std::runtime_error("Неизвестное действие");
-    auto num=ask("Номер счёта: ");
+    auto num=select_account_number(db,cid,"Счета клиента — изменение статуса",false);if(num.empty())return;
     Transaction tx(db);
     if(op=="3")require_allowed(db,u,"account.close");
     else if(op=="1")require_allowed(db,u,"account.block");
@@ -300,7 +300,7 @@ void manage_card(sqlite3* db,const UserInfo& u,int cid){
     else if(op=="2")require_allowed(db,u,"card.unblock");
     else if(op=="3")require_allowed(db,u,"card.close");
     else throw std::runtime_error("Неизвестное действие");
-    auto card=ask("Номер карты: ");
+    auto card=select_card_number(db,cid);if(card.empty())return;
     std::string reason="user_request";
     std::string description="Блокировка по инициативе клиента";
     if(op=="1"&&u.role_code!="client"){
@@ -370,9 +370,10 @@ void create_transaction(sqlite3* db,const UserInfo& u,int cid){
     const long long value=amount("Сумма RUB: ");
     std::string source,dest,details,desc;
     int src=0,dst=0;
-    if(choice!=1){source=ask("Счёт списания: ");auto a=get_account(db,source);src=a.id;}
-    if(choice==1){dest=ask("Счёт пополнения: ");auto a=get_account(db,dest);dst=a.id;}
-    else if(choice==3||choice==4){dest=ask(choice==3?"Ваш счёт-получатель: ":"Номер счёта получателя: ");auto b=get_account(db,dest);dst=b.id;}
+    if(choice!=1){source=select_account_number(db,cid,"Ваши счета — счёт списания",true);if(source.empty())return;auto a=get_account(db,source);src=a.id;}
+    if(choice==1){dest=select_account_number(db,cid,"Ваши счета — счёт пополнения",true);if(dest.empty())return;auto a=get_account(db,dest);dst=a.id;}
+    else if(choice==3){dest=select_account_number(db,cid,"Ваши счета — счёт-получатель",true);if(dest.empty())return;auto b=get_account(db,dest);dst=b.id;}
+    else if(choice==4){dest=select_account_number(db,0,"Счета клиентов — счёт-получатель",true);if(dest.empty())return;auto b=get_account(db,dest);dst=b.id;}
     else {details=ask(choice==5?"Номер карты получателя (тестовый платёж): ":"Реквизиты получателя: ");if(details.empty())throw std::runtime_error("Реквизиты обязательны");}
     desc=ask("Назначение/описание (необязательно): ");
 
@@ -502,7 +503,7 @@ void reverse_transaction(sqlite3* db,const UserInfo& u){
 
 void change_password(sqlite3* db,const UserInfo& u){require_allowed(db,u,"user.change_password");auto old=ask_secret("Текущий пароль: ");Stmt q(db,"SELECT password_hash FROM users WHERE id=?");q.integer(1,u.id);if(!q.row()||!verify_password(old,q.s(0)))throw std::runtime_error("Неверный текущий пароль");auto p=ask_secret("Новый пароль: ");if(!strong_password(p))throw std::runtime_error("Пароль должен содержать минимум 8 символов, верхний и нижний регистр, цифру и спецсимвол");auto h=hash_password(p);Stmt x(db,"UPDATE users SET password_hash=?,must_change_password=0,failed_login_attempts=0 WHERE id=?");x.text(1,h);x.integer(2,u.id);x.done();log_action(db,u.id,"user.change_password","Пользователь изменил пароль");std::cout<<"Пароль изменён.\n";}
 void reset_user_password(sqlite3* db,const UserInfo& u){require_allowed(db,u,"user.password_reset");if(u.role_code!="admin")throw std::runtime_error("Сброс паролей выполняет администратор");auto login=ask("Логин пользователя: ");Stmt q(db,"SELECT id FROM users WHERE login=? AND id<>?");q.text(1,login);q.integer(2,u.id);if(!q.row())throw std::runtime_error("Пользователь не найден или нельзя сбросить собственный пароль");const int target_id=static_cast<int>(q.n(0));auto pass=ask_secret("Новый временный пароль (минимум 8 символов): ");if(!strong_password(pass))throw std::runtime_error("Пароль должен содержать минимум 8 символов, верхний и нижний регистр, цифру и спецсимвол");auto h=hash_password(pass);Stmt x(db,"UPDATE users SET password_hash=?,must_change_password=1,failed_login_attempts=0,status='active' WHERE id=?");x.text(1,h);x.integer(2,target_id);x.done();log_action(db,u.id,"user.password_reset","Сброшен пароль учётной записи "+login);log_security(db,target_id,"password_reset","Пароль сброшен администратором");std::cout<<"Пароль сброшен. При следующем входе пользователь должен задать новый пароль.\n";}
-void request_account_close(sqlite3* db,const UserInfo& u,int cid){require_allowed(db,u,"account.close_request");auto num=ask("Номер счёта для запроса закрытия: ");auto a=get_account(db,num);if(a.client!=cid)throw std::runtime_error("Это не ваш счёт");if(a.status=="closed")throw std::runtime_error("Счёт уже закрыт");Stmt pending(db,"SELECT 1 FROM account_close_requests WHERE account_id=? AND status='pending'");pending.integer(1,a.id);if(pending.row())throw std::runtime_error("Для этого счёта уже есть ожидающий запрос");Stmt q(db,"INSERT INTO account_close_requests(account_id,client_id,status) VALUES(?,?,'pending')");q.integer(1,a.id);q.integer(2,cid);q.done();log_action(db,u.id,"account.close_request","Создан запрос на закрытие счёта ID "+std::to_string(sqlite3_last_insert_rowid(db)));std::cout<<"Запрос передан сотруднику. Счёт будет закрыт после проверки нулевого баланса.\n";}
+void request_account_close(sqlite3* db,const UserInfo& u,int cid){require_allowed(db,u,"account.close_request");auto num=select_account_number(db,cid,"Ваши счета — запрос закрытия",false);if(num.empty())return;auto a=get_account(db,num);if(a.client!=cid)throw std::runtime_error("Это не ваш счёт");if(a.status=="closed")throw std::runtime_error("Счёт уже закрыт");Stmt pending(db,"SELECT 1 FROM account_close_requests WHERE account_id=? AND status='pending'");pending.integer(1,a.id);if(pending.row())throw std::runtime_error("Для этого счёта уже есть ожидающий запрос");Stmt q(db,"INSERT INTO account_close_requests(account_id,client_id,status) VALUES(?,?,'pending')");q.integer(1,a.id);q.integer(2,cid);q.done();log_action(db,u.id,"account.close_request","Создан запрос на закрытие счёта ID "+std::to_string(sqlite3_last_insert_rowid(db)));std::cout<<"Запрос передан сотруднику. Счёт будет закрыт после проверки нулевого баланса.\n";}
 void process_close_requests(sqlite3* db,const UserInfo& u){
     if(u.role_code!="employee")throw std::runtime_error("Запросы на закрытие счетов обрабатывает сотрудник");
     require_allowed(db,u,"account.close");
@@ -650,8 +651,8 @@ MenuHandlers build_menu_handlers(sqlite3* db,const UserInfo& u,int cid){
     h["employee.client.update"]=[=]{const int id=find_client(db,u);if(id)edit_client(db,u,id);};
     h["employee.account.open"]=[=]{const int id=find_client(db,u);if(id)open_account(db,u,id);};
     h["employee.card.issue"]=[=]{const int id=find_client(db,u);if(id)issue_card(db,u,id);};
-    h["employee.account.status"]=[=]{set_account_status(db,u);};
-    h["employee.card.status"]=[=]{manage_card(db,u,0);};
+    h["employee.account.status"]=[=]{const int id=find_client(db,u);if(id)set_account_status(db,u,id);};
+    h["employee.card.status"]=[=]{const int id=find_client(db,u);if(id)manage_card(db,u,id);};
     h["employee.transaction.create"]=[=]{const int id=find_client(db,u);if(id)create_transaction(db,u,id);};
     h["employee.transaction.history"]=[=]{const int id=find_client(db,u);if(id){require_allowed(db,u,"transaction.view_all");list_history(db,id,true);}};
     h["employee.transaction.reverse"]=[=]{reverse_transaction(db,u);};
