@@ -1,9 +1,7 @@
 services:
   bank-client:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: bank-client:local
+    image: ghcr.io/maximsn/bank-client:latest
+    pull_policy: always
     container_name: bank-client
     restart: unless-stopped
     security_opt:

@@ -69,48 +69,69 @@ cp config.example.ini bank-client.ini
 ./build/bank-client
 ```
 
-## Docker Compose с веб-терминалом
+## Установка на Synology через Container Manager
 
-Docker Engine и Docker Compose plugin должны быть установлены на Linux-хосте.
+Образ автоматически собирается GitHub Actions при каждом push в `main` и публикуется в GitHub Container Registry:
+
+`ghcr.io/maximsn/bank-client:latest`
+
+На NAS сборка не требуется: Compose скачивает готовый образ из GHCR.
+
+### 1. Откройте доступ к образу
+
+После первой публикации проверьте видимость пакета:
+1. Откройте [Packages в профиле GitHub](https://github.com/MaximSN?tab=packages).
+2. Выберите пакет `bank-client`.
+3. Откройте **Package settings** → **Change visibility**.
+4. Если пакет Private, переключите его в **Public** и подтвердите действие.
+
+Это нужно сделать один раз, чтобы Synology мог скачивать образ без авторизации. Если пакет должен оставаться Private, предварительно выполните вход в GHCR на NAS с GitHub-токеном, имеющим право `read:packages`.
+
+### 2. Подготовьте папку проекта на NAS
+
+Создайте, например, папку `docker/bank-client`. Сохраните в неё этот файл под именем `compose.yaml` и создайте рядом конфигурацию:
 
 ```bash
 cp config.docker.example.ini bank-client.ini
 ```
 
-Измените пароль администратора в `bank-client.ini`, затем соберите и запустите:
+Если на NAS нет файла-шаблона, скачайте из репозитория `config.docker.example.ini` и сохраните его рядом с Compose-файлом под именем `bank-client.ini`.
+
+Откройте `bank-client.ini` и обязательно замените `admin.password` на собственный пароль до первого запуска. Пароль должен содержать не менее 8 символов, заглавную и строчную буквы, цифру и спецсимвол. Файл конфигурации подключается в контейнер только для чтения.
+
+### 3. Запустите проект
+
+В Synology Container Manager:
+1. Откройте **Проект** → **Создать**.
+2. Укажите папку `docker/bank-client`.
+3. Выберите `compose.yaml`.
+4. Создайте и запустите проект.
+
+Либо из каталога проекта выполните:
 
 ```bash
-docker compose up --build -d
+docker compose pull
+docker compose up -d
 ```
 
-Откройте в браузере:
+### 4. Доступ к терминалу
 
-`http://127.0.0.1:8080`
+Веб-терминал слушает порт `8080`, но Compose публикует его только на `127.0.0.1` NAS. Для безопасного доступа с других устройств настройте обратный прокси Synology на адрес `http://127.0.0.1:8080` и используйте HTTPS на внешнем адресе прокси. Не публикуйте порт напрямую в интернет.
 
-Браузер показывает терминал Linux и взаимодействует непосредственно с CLI-приложением. Это не отдельная web-панель: все команды и банковская логика выполняются тем же `bank-client` внутри контейнера.
-
-Данные SQLite сохраняются в именованном Docker volume `bank-data`. Конфигурация подключается только для чтения. Порт по умолчанию опубликован только на loopback-интерфейсе хоста.
-
-Управление:
+### 5. Обслуживание
 
 ```bash
 docker compose logs -f
 docker compose stop
 docker compose start
+docker compose pull
+docker compose up -d
 docker compose down
 ```
 
-Удаление контейнера с сохранением базы:
+База SQLite хранится в именованном томе `bank-data` и переживает обновление контейнера. Команда `docker compose down -v` удаляет том вместе с базой данных — используйте её только если действительно хотите удалить данные.
 
-```bash
-docker compose down
-```
-
-Полное удаление контейнера и базы данных:
-
-```bash
-docker compose down -v
-```
+При каждом новом коммите в `main` GitHub Actions собирает и публикует свежий `latest`. Чтобы обновить NAS, выполните `docker compose pull`, затем `docker compose up -d`.
 
 ## Настройка банковских продуктов
 

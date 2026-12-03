@@ -1,0 +1,18 @@
+services:
+  bank-client:
+    image: ghcr.io/maximsn/bank-client:latest
+    pull_policy: always
+    container_name: bank-client
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - bank-data:/app/data
+      - ./bank-client.ini:/app/bank-client.ini:ro
+
+volumes:
+  bank-data:
