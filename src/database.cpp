@@ -80,18 +80,38 @@ INSERT OR IGNORE INTO operations(code,name,category) VALUES
 ('account.open','Открытие счёта','accounts'),('account.close','Закрытие счёта','accounts'),('account.block','Блокировка счёта','accounts'),('account.unblock','Разблокировка счёта','accounts'),
 ('card.issue','Выпуск карты','cards'),('card.block_own','Блокировка своей карты','cards'),('card.block_any','Блокировка карты клиента','cards'),('card.unblock','Разблокировка карты','cards'),('card.close','Закрытие карты','cards'),
 ('transaction.deposit','Пополнение','transactions'),('transaction.withdraw','Списание','transactions'),('transaction.transfer_own','Перевод между своими счетами','transactions'),('transaction.transfer_internal','Внутренний перевод','transactions'),('transaction.external_card','Платёж по карте','transactions'),('transaction.external_details','Платёж по реквизитам','transactions'),('transaction.reverse','Обратная операция','transactions'),('transaction.cancel','Отмена созданной операции','transactions'),('transaction.view_own','Просмотр своей истории','transactions'),('transaction.view_all','Просмотр истории всех клиентов','transactions'),
-('user.change_password','Смена собственного пароля','users'),('user.password_reset','Сброс пароля клиента','users'),('user.create_employee','Создание сотрудника','users'),('user.create_admin','Создание администратора','users'),('user.block','Блокировка пользователя','users'),('user.unblock','Разблокировка пользователя','users'),('user.change_role','Изменение роли','users'),('audit.view','Просмотр журнала действий','logs'),('security_log.view','Просмотр журнала безопасности','logs'),('permissions.manage','Управление доступными операциями и правами','users');
+('user.change_password','Смена собственного пароля','users'),('user.password_reset','Сброс пароля пользователя','users'),('user.manage','Управление учётными записями','users'),('user.create_employee','Создание сотрудника','users'),('user.create_admin','Создание администратора','users'),('user.block','Блокировка пользователя','users'),('user.unblock','Разблокировка пользователя','users'),('user.change_role','Изменение роли','users'),('audit.view','Просмотр журнала действий','logs'),('security_log.view','Просмотр журнала безопасности','logs'),('permissions.manage','Управление доступными операциями и правами','users');
 INSERT OR IGNORE INTO account_types(code,name,allow_negative_balance,max_operation_amount_kopecks,daily_withdrawal_limit_kopecks,daily_transfer_limit_kopecks) VALUES('current','Текущий',0,50000000,100000000,50000000),('savings','Накопительный',0,30000000,50000000,30000000),('deposit','Депозитный',0,100000000,0,0),('credit','Кредитный',1,30000000,50000000,20000000);
 )SQL");
     execute(db_, R"SQL(
 INSERT OR IGNORE INTO role_operations(role_id,operation_id,is_allowed)
 SELECT r.id,o.id,CASE
 WHEN r.code='client' AND o.code IN ('client.view_own','card.block_own','transaction.deposit','transaction.withdraw','transaction.transfer_own','transaction.transfer_internal','transaction.external_card','transaction.external_details','transaction.view_own','account.close_request','user.change_password','transaction.cancel') THEN 1
-WHEN r.code='employee' AND o.code IN ('client.create','client.view_any','client.update','account.open','account.close','account.block','account.unblock','card.issue','card.block_any','card.unblock','card.close','transaction.deposit','transaction.withdraw','transaction.transfer_own','transaction.transfer_internal','transaction.external_card','transaction.external_details','transaction.reverse','transaction.cancel','transaction.view_all','user.password_reset','user.change_password','user.block','user.unblock') THEN 1
-WHEN r.code='admin' AND o.code IN ('account.block','account.unblock','card.block_any','card.close','user.create_employee','user.create_admin','user.block','user.unblock','user.change_role','user.change_password','audit.view','security_log.view','permissions.manage') THEN 1
+WHEN r.code='employee' AND o.code IN ('client.create','client.view_any','client.update','account.open','account.close','account.block','account.unblock','card.issue','card.block_any','card.unblock','card.close','transaction.deposit','transaction.withdraw','transaction.transfer_own','transaction.transfer_internal','transaction.external_card','transaction.external_details','transaction.reverse','transaction.cancel','transaction.view_all','user.change_password') THEN 1
+WHEN r.code='admin' AND o.code IN ('user.manage','user.password_reset','user.create_employee','user.create_admin','user.block','user.unblock','user.change_role','user.change_password','audit.view','security_log.view','permissions.manage') THEN 1
 ELSE 0 END FROM roles r CROSS JOIN operations o;
 INSERT OR IGNORE INTO schema_version(version) VALUES(1),(2);
 )SQL");
+    sqlite3_stmt* migration_stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, "SELECT 1 FROM schema_version WHERE version=3", -1, &migration_stmt, nullptr) != SQLITE_OK)
+        throw std::runtime_error("Ошибка проверки миграции прав ролей");
+    const bool migration_applied = sqlite3_step(migration_stmt) == SQLITE_ROW;
+    sqlite3_finalize(migration_stmt);
+    if (!migration_applied) {
+        execute(db_, R"SQL(
+UPDATE operations SET name='Сброс пароля пользователя' WHERE code='user.password_reset';
+UPDATE role_operations SET is_allowed=0
+WHERE role_id=(SELECT id FROM roles WHERE code='employee')
+AND operation_id IN (SELECT id FROM operations WHERE code IN ('user.password_reset','user.block','user.unblock'));
+UPDATE role_operations SET is_allowed=1
+WHERE role_id=(SELECT id FROM roles WHERE code='admin')
+AND operation_id IN (SELECT id FROM operations WHERE code IN ('user.manage','user.password_reset','user.create_employee','user.create_admin','user.block','user.unblock','user.change_role','user.change_password','audit.view','security_log.view','permissions.manage'));
+UPDATE role_operations SET is_allowed=0
+WHERE role_id=(SELECT id FROM roles WHERE code='admin')
+AND operation_id IN (SELECT id FROM operations WHERE category IN ('accounts','cards'));
+INSERT OR IGNORE INTO schema_version(version) VALUES(3);
+)SQL");
+    }
     sqlite3_stmt* policy_stmt = nullptr;
     if (sqlite3_prepare_v2(db_, "UPDATE account_types SET allow_negative_balance=?,max_operation_amount_kopecks=?,daily_withdrawal_limit_kopecks=?,daily_transfer_limit_kopecks=? WHERE code=?", -1, &policy_stmt, nullptr) != SQLITE_OK) throw std::runtime_error("Ошибка подготовки лимитов типов счетов");
     for (const auto& [code, policy] : config.account_policies) {
