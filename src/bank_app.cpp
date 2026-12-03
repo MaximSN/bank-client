@@ -234,8 +234,8 @@ void manage_card(sqlite3* db,const UserInfo& u,int cid){
         std::cout<<"Причина блокировки: 1 — инициатива сотрудника/администратора, 2 — подозрение на мошенничество, 3 — утеря/кража, 4 — иная причина\n";
         auto choice=number("Причина: ",1);
         if(choice==1){
-            reason=u.role_code=="admin"?"admin_request":"employee_request";
-            description=u.role_code=="admin"?"Блокировка по инициативе администратора":"Блокировка по инициативе сотрудника";
+            reason="employee_request";
+            description="Блокировка по инициативе сотрудника";
         }else if(choice==2){
             reason="fraud";
             description="Подозрение на мошенничество";
