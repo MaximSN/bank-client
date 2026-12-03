@@ -12,4 +12,4 @@ cleanup() {
 
 trap cleanup EXIT INT TERM
 
-exec /usr/local/bin/ttyd --port 8080 --writable --check-origin --max-clients 1 "$@"
+exec /usr/local/bin/ttyd --port 8080 --writable --check-origin "$@"
