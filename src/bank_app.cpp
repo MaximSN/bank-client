@@ -480,13 +480,13 @@ void print_logs(sqlite3* db,bool security){Stmt q(db,security?"SELECT id,COALESC
 void manage_permissions(sqlite3* db,const UserInfo& u){
     require_allowed(db,u,"permissions.manage");
     for(;;){
-        std::cout<<"\\nУправление операциями и правами\\n1 — показать матрицу прав\\n2 — изменить право роли на операцию\\n3 — включить/отключить операцию\\n0 — назад\\n";
+        std::cout<<"\nУправление операциями и правами\n1 — показать матрицу прав\n2 — изменить право роли на операцию\n3 — включить/отключить операцию\n0 — назад\n";
         const auto action=number("Действие: ");
         if(action==0)return;
         if(action==1){
             Stmt q(db,"SELECT r.code,o.code,o.name,o.is_active,ro.is_allowed FROM role_operations ro JOIN roles r ON r.id=ro.role_id JOIN operations o ON o.id=ro.operation_id ORDER BY r.id,o.code");
-            std::cout<<"Роль | Операция | Название | Активна | Разрешена\\n";
-            while(q.row())std::cout<<q.s(0)<<" | "<<q.s(1)<<" | "<<q.s(2)<<" | "<<(q.n(3)?"да":"нет")<<" | "<<(q.n(4)?"да":"нет")<<'\\n';
+            std::cout<<"Роль | Операция | Название | Активна | Разрешена\n";
+            while(q.row())std::cout<<q.s(0)<<" | "<<q.s(1)<<" | "<<q.s(2)<<" | "<<(q.n(3)?"да":"нет")<<" | "<<(q.n(4)?"да":"нет")<<'\n';
         }else if(action==2){
             const auto role=ask("Роль (client/employee/admin): ");
             if(role!="client"&&role!="employee"&&role!="admin")throw std::runtime_error("Неизвестная роль");
@@ -499,7 +499,7 @@ void manage_permissions(sqlite3* db,const UserInfo& u){
             q.integer(1,value);q.text(2,role);q.text(3,operation);q.done();
             if(sqlite3_changes(db)!=1)throw std::runtime_error("Роль или операция не найдена");
             log_action(db,u.id,"permissions.manage","Изменено право "+role+" на "+operation+": "+(value?"разрешено":"запрещено"));
-            std::cout<<"Право обновлено.\\n";
+            std::cout<<"Право обновлено.\n";
         }else if(action==3){
             const auto operation=ask("Код операции: ");
             const auto value=number("Активировать? 1 — да, 0 — нет: ");
@@ -510,23 +510,23 @@ void manage_permissions(sqlite3* db,const UserInfo& u){
             q.integer(1,value);q.text(2,operation);q.done();
             if(sqlite3_changes(db)!=1)throw std::runtime_error("Операция не найдена");
             log_action(db,u.id,"permissions.manage","Изменена доступность операции "+operation+": "+(value?"активна":"отключена"));
-            std::cout<<"Доступность операции обновлена.\\n";
+            std::cout<<"Доступность операции обновлена.\n";
         }else{
-            std::cout<<"Неизвестный пункт.\\n";
+            std::cout<<"Неизвестный пункт.\n";
         }
     }
 }
 void print_account_products(sqlite3* db,const UserInfo& u){
     require_allowed(db,u,"audit.view");
     Stmt p(db,"SELECT code,name,allow_negative_balance,max_operation_amount_kopecks,daily_withdrawal_limit_kopecks,daily_transfer_limit_kopecks FROM account_types ORDER BY id");
-    std::cout<<"Тип | Название | Отрицательный баланс | Максимум операции | Суточные списания | Суточные переводы\\n";
+    std::cout<<"Тип | Название | Отрицательный баланс | Максимум операции | Суточные списания | Суточные переводы\n";
     while(p.row()){
         auto code=p.s(0);
-        std::cout<<code<<" | "<<p.s(1)<<" | "<<(p.n(2)?"да":"нет")<<" | "<<money(p.n(3))<<" | "<<money(p.n(4))<<" | "<<money(p.n(5))<<"\\nОперации: ";
+        std::cout<<code<<" | "<<p.s(1)<<" | "<<(p.n(2)?"да":"нет")<<" | "<<money(p.n(3))<<" | "<<money(p.n(4))<<" | "<<money(p.n(5))<<"\nОперации: ";
         Stmt ops(db,"SELECT o.code FROM account_type_operations x JOIN account_types t ON t.id=x.account_type_id JOIN operations o ON o.id=x.operation_id WHERE t.code=? ORDER BY o.code");
         ops.text(1,code);
         while(ops.row())std::cout<<ops.s(0)<<" ";
-        std::cout<<'\\n';
+        std::cout<<'\n';
     }
 }
 std::vector<MenuItem> visible_menu_items(sqlite3* db,const UserInfo& u,const std::vector<MenuItem>& items){
@@ -545,13 +545,13 @@ using MenuHandlers=std::map<std::string,std::function<void()>>;
 void run_menu_level(sqlite3* db,const UserInfo& u,const std::vector<MenuItem>& source,const MenuHandlers& handlers,const std::string& title){
     for(;;){
         const auto items=visible_menu_items(db,u,source);
-        std::cout<<"\\n=== "<<title<<" ===\\n";
+        std::cout<<"\n=== "<<title<<" ===\n";
         for(std::size_t i=0;i<items.size();++i)
-            std::cout<<i+1<<" — "<<items[i].label<<(items[i].children.empty()?"":"  >")<<'\\n';
-        std::cout<<"0 — "<<(title=="Главное меню"?"выйти":"назад")<<'\\n';
+            std::cout<<i+1<<" — "<<items[i].label<<(items[i].children.empty()?"":"  >")<<'\n';
+        std::cout<<"0 — "<<(title=="Главное меню"?"выйти":"назад")<<'\n';
         const auto selected=number("Выбор: ");
         if(selected==0)return;
-        if(selected>items.size()){std::cout<<"Неизвестный пункт.\\n";continue;}
+        if(selected>items.size()){std::cout<<"Неизвестный пункт.\n";continue;}
         const auto& item=items[static_cast<std::size_t>(selected-1)];
         if(!item.children.empty()){
             run_menu_level(db,u,item.children,handlers,item.label);
@@ -564,7 +564,7 @@ void run_menu_level(sqlite3* db,const UserInfo& u,const std::vector<MenuItem>& s
             handler->second();
         }catch(const std::exception& e){
             log_technical(e.what());
-            std::cout<<"ОШИБКА: "<<e.what()<<'\\n';
+            std::cout<<"ОШИБКА: "<<e.what()<<'\n';
         }
     }
 }
