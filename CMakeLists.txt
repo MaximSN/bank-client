@@ -20,10 +20,22 @@ add_executable(bank-client
 target_include_directories(bank-client PRIVATE include)
 target_link_libraries(bank-client PRIVATE SQLite::SQLite3 OpenSSL::Crypto)
 
+add_executable(bank-client-db-migrate
+    src/db_migrate_main.cpp
+    src/config.cpp
+    src/database_migrations.cpp
+    src/auth.cpp
+)
+
+target_include_directories(bank-client-db-migrate PRIVATE include)
+target_link_libraries(bank-client-db-migrate PRIVATE SQLite::SQLite3 OpenSSL::Crypto)
+
 if(MSVC)
     target_compile_options(bank-client PRIVATE /W4 /permissive-)
+    target_compile_options(bank-client-db-migrate PRIVATE /W4 /permissive-)
 else()
     target_compile_options(bank-client PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(bank-client-db-migrate PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-install(TARGETS bank-client RUNTIME DESTINATION bin)
+install(TARGETS bank-client bank-client-db-migrate RUNTIME DESTINATION bin)
