@@ -106,6 +106,7 @@ termios old_state{},new_state{};bool changed=tcgetattr(STDIN_FILENO,&old_state)=
 #endif
 if(!valid_utf8(value)){std::cout<<"Ввод содержит некорректный UTF-8. Повторите ввод.\n";continue;}return value;}}
 long long number(const std::string& prompt,long long min=0){ for(;;){auto s=ask(prompt); try{std::size_t p=0; auto n=std::stoll(s,&p); if(p==s.size()&&n>=min)return n;}catch(...){} std::cout<<"Введите целое число не меньше "<<min<<".\n";} }
+void clear_screen(){std::cout<<"\033[2J\033[H"<<std::flush;}
 std::string money(long long k){std::ostringstream o;const auto v=k<0?static_cast<std::uint64_t>(-(k+1))+1:static_cast<std::uint64_t>(k);if(k<0)o<<'-';o<<v/100<<','<<std::setw(2)<<std::setfill('0')<<v%100<<" RUB";return o.str();}
 
 std::size_t display_width(const std::string& value) {
@@ -202,6 +203,17 @@ std::string account_type_name(const std::string& c){if(c=="current")return"Те�
 void print_accounts(sqlite3* db,int cid){Stmt q(db,"SELECT a.account_number,t.name,a.balance_kopecks,a.status FROM accounts a JOIN account_types t ON t.id=a.account_type_id WHERE a.client_id=? ORDER BY a.id");q.integer(1,cid);std::vector<std::vector<std::string>> rows;while(q.row())rows.push_back({q.s(0),q.s(1),money(q.n(2)),q.s(3)});std::cout<<"\nСчета клиента:\n";if(rows.empty())std::cout<<"Нет счетов.\n";else print_table({"Номер счёта","Тип","Баланс","Статус"},rows);}
 void show_client(sqlite3* db,int cid){Stmt q(db,"SELECT c.full_name,c.birth_date,c.phone,c.email,u.login,u.status,u.created_at FROM clients c JOIN users u ON u.id=c.user_id WHERE c.id=?");q.integer(1,cid);if(!q.row())throw std::runtime_error("Карточка клиента не найдена");std::cout<<"\nФИО: "<<q.s(0)<<"\nДата рождения: "<<q.s(1)<<"\nТелефон: "<<q.s(2)<<"\nEmail: "<<q.s(3)<<"\nЛогин: "<<q.s(4)<<"\nСтатус учётной записи: "<<q.s(5)<<"\nСоздана: "<<q.s(6)<<"\n";print_accounts(db,cid);Stmt cards(db,"SELECT c.card_number,c.status,c.expires_at,COALESCE(c.block_reason,''),COALESCE(c.block_description,''),COALESCE(u.login,'') FROM cards c JOIN accounts a ON a.id=c.account_id LEFT JOIN users u ON u.id=c.blocked_by_user_id WHERE a.client_id=? ORDER BY c.id");cards.integer(1,cid);std::vector<std::vector<std::string>> card_rows;while(cards.row())card_rows.push_back({cards.s(0),cards.s(1),cards.s(2),cards.s(4),cards.s(5)});std::cout<<"\nКарты клиента:\n";if(card_rows.empty())std::cout<<"Нет карт.\n";else print_table({"Номер карты","Статус","Действует до","Причина блокировки","Инициатор"},card_rows);}
 void list_history(sqlite3* db,int cid,bool all){
+    auto display=[&](const std::string& from,const std::string& to,const std::string& type,const std::string& status,const std::string& minv,const std::string& maxv,const std::string& account,bool limited){
+        std::string sql="SELECT DISTINCT x.id,x.type,x.amount_kopecks,x.status,datetime(x.created_at,'localtime'),COALESCE(a.account_number,''),COALESCE(b.account_number,''),COALESCE(x.description,''),COALESCE(x.rejection_reason,''),COALESCE(x.recipient_details,'') FROM transactions x LEFT JOIN accounts a ON a.id=x.source_account_id LEFT JOIN accounts b ON b.id=x.destination_account_id WHERE (?=1 OR (x.client_id=? OR EXISTS(SELECT 1 FROM accounts own WHERE own.client_id=? AND (own.id=x.source_account_id OR own.id=x.destination_account_id)))) AND (?='' OR date(x.created_at,'localtime')>=date(?)) AND (?='' OR date(x.created_at,'localtime')<=date(?)) AND (?='' OR x.type=?) AND (?='' OR x.status=?) AND (?='' OR x.amount_kopecks>=?) AND (?='' OR x.amount_kopecks<=?) AND (?='' OR COALESCE(a.account_number,'') LIKE '%'||?||'%' OR COALESCE(b.account_number,'') LIKE '%'||?||'%') ORDER BY x.id DESC";
+        if(limited)sql+=" LIMIT 20";
+        Stmt q(db,sql.c_str());int i=1;q.integer(i++,all?1:0);q.integer(i++,cid);q.integer(i++,cid);q.text(i++,from);q.text(i++,from);q.text(i++,to);q.text(i++,to);q.text(i++,type);q.text(i++,type);q.text(i++,status);q.text(i++,status);q.text(i++,minv);q.integer(i++,minv.empty()?0:parse_money_value(minv));q.text(i++,maxv);q.integer(i++,maxv.empty()?0:parse_money_value(maxv));q.text(i++,account);q.text(i++,account);q.text(i++,account);
+        std::vector<std::vector<std::string>> rows;while(q.row())rows.push_back({std::to_string(q.n(0)),q.s(1),money(q.n(2)),q.s(3),q.s(4),q.s(5),q.s(6),q.s(7),q.s(8),q.s(9)});
+        std::cout<<"\n";print_table({"ID","Тип","Сумма","Статус","Дата","Счёт-источник","Счёт-получатель","Описание","Причина отказа","Реквизиты"},rows);
+        if(rows.empty())std::cout<<"Операций не найдено.\n";
+    };
+    display("","","","","","","",true);
+    std::cout<<"\n1 — Найти\n0 — Назад\n";
+    if(number("Выбор: ")!=1)return;
     auto from=ask("Дата с ГГГГ-ММ-ДД (Enter — без фильтра): ");
     auto to=ask("Дата по ГГГГ-ММ-ДД (Enter — без фильтра): ");
     auto type=ask("Тип (deposit/withdraw/transfer_own/transfer_internal/external_card/external_details/reversal; Enter — все): ");
@@ -209,16 +221,44 @@ void list_history(sqlite3* db,int cid,bool all){
     auto minv=ask("Минимальная сумма RUB (Enter — без ограничения): ");
     auto maxv=ask("Максимальная сумма RUB (Enter — без ограничения): ");
     auto account=ask("Номер счёта (частично; Enter — все): ");
-    std::string sql="SELECT DISTINCT x.id,x.type,x.amount_kopecks,x.status,datetime(x.created_at,'localtime'),COALESCE(a.account_number,''),COALESCE(b.account_number,''),COALESCE(x.description,''),COALESCE(x.rejection_reason,''),COALESCE(x.recipient_details,'') FROM transactions x LEFT JOIN accounts a ON a.id=x.source_account_id LEFT JOIN accounts b ON b.id=x.destination_account_id WHERE (?=1 OR (x.client_id=? OR EXISTS(SELECT 1 FROM accounts own WHERE own.client_id=? AND (own.id=x.source_account_id OR own.id=x.destination_account_id)))) AND (?='' OR date(x.created_at,'localtime')>=date(?)) AND (?='' OR date(x.created_at,'localtime')<=date(?)) AND (?='' OR x.type=?) AND (?='' OR x.status=?) AND (?='' OR x.amount_kopecks>=?) AND (?='' OR x.amount_kopecks<=?) AND (?='' OR COALESCE(a.account_number,'') LIKE '%'||?||'%' OR COALESCE(b.account_number,'') LIKE '%'||?||'%') ORDER BY x.id DESC";
-    Stmt q(db,sql.c_str());int i=1;q.integer(i++,all?1:0);q.integer(i++,cid);q.integer(i++,cid);q.text(i++,from);q.text(i++,from);q.text(i++,to);q.text(i++,to);q.text(i++,type);q.text(i++,type);q.text(i++,status);q.text(i++,status);q.text(i++,minv);q.integer(i++,minv.empty()?0:parse_money_value(minv));q.text(i++,maxv);q.integer(i++,maxv.empty()?0:parse_money_value(maxv));q.text(i++,account);q.text(i++,account);q.text(i++,account);
-    std::vector<std::vector<std::string>> rows;while(q.row())rows.push_back({std::to_string(q.n(0)),q.s(1),money(q.n(2)),q.s(3),q.s(4),q.s(5),q.s(6),q.s(7),q.s(8),q.s(9)});
-    std::cout<<"\n";print_table({"ID","Тип","Сумма","Статус","Дата","Счёт-источник","Счёт-получатель","Описание","Причина отказа","Реквизиты"},rows);
+    display(from,to,type,status,minv,maxv,account,false);
 }
-
 bool strong_password(const std::string& p){return p.size()>=8&&std::any_of(p.begin(),p.end(),[](unsigned char c){return std::isupper(c);})&&std::any_of(p.begin(),p.end(),[](unsigned char c){return std::islower(c);})&&std::any_of(p.begin(),p.end(),[](unsigned char c){return std::isdigit(c);})&&std::any_of(p.begin(),p.end(),[](unsigned char c){return !std::isalnum(c);});}
 void create_user(sqlite3* db,const UserInfo& actor,const std::string& role,const std::string& login,const std::string& pass,bool force_change=false){if(login.empty()||!strong_password(pass))throw std::runtime_error("Логин обязателен; пароль должен содержать минимум 8 символов, верхний и нижний регистр, цифру и спецсимвол.");Stmt q(db,"INSERT INTO users(role_id,login,password_hash,must_change_password) VALUES(?,?,?,?)");q.integer(1,role_id(db,role));q.text(2,login);auto h=hash_password(pass);q.text(3,h);q.integer(4,force_change?1:0);q.done();log_action(db,actor.id,"user.create","Создана учётная запись роли "+role+", логин "+login);}
 void create_client(sqlite3* db,const UserInfo& actor){require_allowed(db,actor,"client.create");auto login=ask("Логин клиента (номер квартиры/идентификатор): ");auto pass=ask_secret("Временный пароль (минимум 8 символов): ");auto name=ask("ФИО: ");auto birth=ask("Дата рождения (ГГГГ-ММ-ДД): ");auto phone=ask("Телефон: ");auto email=ask("Email: ");exec(db,"BEGIN IMMEDIATE");try{create_user(db,actor,"client",login,pass,true);Stmt q(db,"INSERT INTO clients(user_id,full_name,birth_date,phone,email) SELECT id,?,?,?,? FROM users WHERE login=?");q.text(1,name);q.text(2,birth);q.text(3,phone);q.text(4,email);q.text(5,login);q.done();exec(db,"COMMIT");std::cout<<"Клиент создан. При первом входе потребуется сменить пароль.\n";}catch(...){exec(db,"ROLLBACK");throw;}}
-int find_client(sqlite3* db,const UserInfo& u){require_allowed(db,u,"client.view");auto term=ask("Поиск по ФИО, телефону, email или логину: ");Stmt q(db,"SELECT c.id,u.login,c.full_name,c.phone,c.email FROM clients c JOIN users u ON u.id=c.user_id JOIN roles r ON r.id=u.role_id WHERE r.code='client' AND (c.full_name LIKE '%'||?||'%' OR c.phone LIKE '%'||?||'%' OR c.email LIKE '%'||?||'%' OR u.login LIKE '%'||?||'%' OR EXISTS(SELECT 1 FROM accounts a WHERE a.client_id=c.id AND a.account_number LIKE '%'||?||'%') OR EXISTS(SELECT 1 FROM cards ca JOIN accounts aa ON aa.id=ca.account_id WHERE aa.client_id=c.id AND ca.card_number LIKE '%'||?||'%')) ORDER BY c.id");for(int i=1;i<=6;++i)q.text(i,term);std::vector<int> ids;std::vector<std::vector<std::string>> rows;while(q.row()){ids.push_back(static_cast<int>(q.n(0)));rows.push_back({std::to_string(q.n(0)),q.s(1),q.s(2),q.s(3),q.s(4)});}if(!rows.empty())print_table({"ID","Логин","ФИО","Телефон","Email"},rows);if(ids.empty()){std::cout<<"Ничего не найдено.\n";return 0;}return static_cast<int>(number("ID клиента (0 — отмена): "));}
+int find_client(sqlite3* db,const UserInfo& u){
+    require_allowed(db,u,"client.view");
+    auto load=[&](const std::string& term,bool limited,std::vector<int>& ids,std::vector<std::vector<std::string>>& rows){
+        std::string sql="SELECT c.id,u.login,c.full_name,c.phone,c.email FROM clients c JOIN users u ON u.id=c.user_id JOIN roles r ON r.id=u.role_id WHERE r.code='client'";
+        if(!term.empty())sql+=" AND (c.full_name LIKE '%'||?||'%' OR c.phone LIKE '%'||?||'%' OR c.email LIKE '%'||?||'%' OR u.login LIKE '%'||?||'%' OR EXISTS(SELECT 1 FROM accounts a WHERE a.client_id=c.id AND a.account_number LIKE '%'||?||'%') OR EXISTS(SELECT 1 FROM cards ca JOIN accounts aa ON aa.id=ca.account_id WHERE aa.client_id=c.id AND ca.card_number LIKE '%'||?||'%'))";
+        sql+=" ORDER BY c.id DESC";
+        if(limited)sql+=" LIMIT 20";
+        Stmt q(db,sql.c_str());
+        if(!term.empty())for(int i=1;i<=6;++i)q.text(i,term);
+        while(q.row()){
+            ids.push_back(static_cast<int>(q.n(0)));
+            rows.push_back({std::to_string(ids.size()),std::to_string(q.n(0)),q.s(1),q.s(2),q.s(3),q.s(4)});
+        }
+    };
+    std::vector<int> ids;
+    std::vector<std::vector<std::string>> rows;
+    load("",true,ids,rows);
+    if(rows.empty()){std::cout<<"Клиенты не найдены.\n";return 0;}
+    print_table({"№","ID","Логин","ФИО","Телефон","Email"},rows);
+    std::cout<<"\n"<<ids.size()+1<<" — Найти\n0 — Назад\n";
+    auto selected=number("Выбор: ");
+    if(selected==0)return 0;
+    if(selected==ids.size()+1){
+        const auto term=ask("Поиск по ФИО, телефону, email, логину, номеру счёта или карты: ");
+        ids.clear();rows.clear();
+        load(term,false,ids,rows);
+        if(rows.empty()){std::cout<<"Ничего не найдено.\n";return 0;}
+        print_table({"№","ID","Логин","ФИО","Телефон","Email"},rows);
+        selected=number("Номер клиента (0 — назад): ");
+    }
+    if(selected==0||selected>ids.size())return 0;
+    return ids[static_cast<std::size_t>(selected-1)];
+}
 void edit_client(sqlite3* db,const UserInfo& u,int cid){require_allowed(db,u,"client.update");Stmt q(db,"SELECT full_name,birth_date,phone,email FROM clients WHERE id=?");q.integer(1,cid);if(!q.row())throw std::runtime_error("Клиент не найден");auto name=ask("ФИО ["+q.s(0)+"]: ");auto birth=ask("Дата рождения ["+q.s(1)+"]: ");auto phone=ask("Телефон ["+q.s(2)+"]: ");auto email=ask("Email ["+q.s(3)+"]: ");Stmt u1(db,"UPDATE clients SET full_name=?,birth_date=?,phone=?,email=? WHERE id=?");u1.text(1,name.empty()?q.s(0):name);u1.text(2,birth.empty()?q.s(1):birth);u1.text(3,phone.empty()?q.s(2):phone);u1.text(4,email.empty()?q.s(3):email);u1.integer(5,cid);u1.done();log_action(db,u.id,"client.update","Изменена карточка клиента ID "+std::to_string(cid));}
 void open_account(sqlite3* db,const UserInfo& u,int cid){
     if(u.role_code!="client"&&u.role_code!="employee")throw std::runtime_error("Открытие счетов доступно клиенту и сотруднику");
@@ -591,9 +631,10 @@ void run_menu_level(sqlite3* db,const UserInfo& u,const std::vector<MenuItem>& s
             std::cout<<i+1<<" — "<<items[i].label<<(items[i].children.empty()?"":"  >")<<'\n';
         std::cout<<"0 — "<<(title=="Главное меню"?"выйти":"назад")<<'\n';
         const auto selected=number("Выбор: ");
-        if(selected==0)return;
+        if(selected==0){clear_screen();return;}
         if(selected>items.size()){std::cout<<"Неизвестный пункт.\n";continue;}
         const auto& item=items[static_cast<std::size_t>(selected-1)];
+        clear_screen();
         if(!item.children.empty()){
             run_menu_level(db,u,item.children,handlers,item.label);
             continue;
