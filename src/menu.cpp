@@ -4,7 +4,9 @@
 #include <stdexcept>
 #include <utility>
 
+// Локальный JSON-парсер меню: используется без внешней библиотеки и не экспортирует внутренние типы.
 namespace {
+// Универсальное представление поддерживаемых JSON-значений для разбора дерева меню.
 struct JsonValue {
     enum class Type { string, object, array, other } type{Type::other};
     std::string text;
@@ -12,6 +14,7 @@ struct JsonValue {
     std::vector<JsonValue> array;
 };
 
+// Рекурсивный разборщик JSON с контролем позиции во входной строке и диагностикой ошибок.
 class Parser {
     const std::string& input_;
     std::size_t pos_{0};
@@ -109,6 +112,7 @@ public:
     }
 };
 
+// Читает строковое поле объекта; отсутствующее поле трактуется как пустое.
 std::string string_field(const JsonValue& value, const std::string& key) {
     const auto it = value.object.find(key);
     if (it == value.object.end()) return {};
@@ -117,6 +121,7 @@ std::string string_field(const JsonValue& value, const std::string& key) {
     return it->second.text;
 }
 
+// Проверяет структуру пункта: группа содержит children, действие — разрешения и обработчик.
 MenuItem parse_item(const JsonValue& value) {
     if (value.type != JsonValue::Type::object)
         throw std::runtime_error("Элемент меню должен быть JSON-объектом");
@@ -151,6 +156,7 @@ MenuItem parse_item(const JsonValue& value) {
 }
 }
 
+// Проверяет, что корень меню — непустой массив, и рекурсивно строит конфигурацию для всех ролей.
 MenuConfig parse_menu_json(const std::string& json) {
     const auto root = Parser(json).parse();
     if (root.type != JsonValue::Type::array)

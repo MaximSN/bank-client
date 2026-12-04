@@ -4,7 +4,9 @@
 #include <stdexcept>
 #include <string>
 
+// Вспомогательные операции с метаданными схемы SQLite.
 namespace {
+// Возвращает максимальную зарегистрированную версию схемы или 0 для неинициализированной БД.
 int read_schema_version(sqlite3* db) {
     sqlite3_stmt* statement = nullptr;
     if (sqlite3_prepare_v2(db, "SELECT COALESCE(MAX(version),0) FROM schema_version", -1, &statement, nullptr) != SQLITE_OK)
@@ -15,6 +17,7 @@ int read_schema_version(sqlite3* db) {
 }
 }
 
+// Открывает рабочее соединение, включает параметры SQLite и проверяет версию схемы.
 Database::Database(const Config& config) {
     if (sqlite3_open_v2(config.database_path.c_str(), &db_, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK) {
         const std::string message = db_ ? sqlite3_errmsg(db_) : "Не удалось открыть базу данных SQLite";
@@ -50,6 +53,7 @@ Database::Database(const Config& config) {
     }
 }
 
+// Закрывает соединение при завершении жизненного цикла объекта.
 Database::~Database() {
     if (db_) sqlite3_close(db_);
 }
