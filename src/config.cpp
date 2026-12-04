@@ -4,18 +4,22 @@
 #include <fstream>
 #include <stdexcept>
 
+// Внутренние функции разбора INI и приведения значений к типам.
 namespace {
+// Удаляет пробельные символы по краям строки конфигурации.
 std::string trim(std::string value) {
     const auto first = std::find_if_not(value.begin(), value.end(), [](unsigned char c){ return std::isspace(c); });
     const auto last = std::find_if_not(value.rbegin(), value.rend(), [](unsigned char c){ return std::isspace(c); }).base();
     if (first >= last) return {};
     return std::string(first, last);
 }
+// Преобразует поддерживаемые текстовые значения в bool и отклоняет неизвестные варианты.
 bool parse_bool(const std::string& value) {
     if (value == "true" || value == "1" || value == "yes") return true;
     if (value == "false" || value == "0" || value == "no") return false;
     throw std::runtime_error("Недопустимое логическое значение в конфигурации: " + value);
 }
+// Разбирает список кодов операций, разделённых запятыми.
 std::vector<std::string> split(const std::string& value) {
     std::vector<std::string> result;
     std::size_t start = 0;
@@ -28,6 +32,7 @@ std::vector<std::string> split(const std::string& value) {
     }
     return result;
 }
+// Устанавливает стандартное меню и базовые бизнес-лимиты банковских типов счетов.
 void set_defaults(Config& c) {
     c.menu_json = R"MENU([{"label":"Клиенты и личный кабинет","children":[{"label":"Карточка клиента","operation":"client.view","handler":"client.view"},{"label":"Создать клиента","operation":"client.create","handler":"client.create"},{"label":"Редактировать карточку клиента","operation":"client.update","handler":"client.update"},{"label":"Изменить пароль","operation":"user.change_password","handler":"user.password"}]},{"label":"Счета","children":[{"label":"Показать счета","operation":"account.view","handler":"account.view"},{"label":"Открыть счёт","operation":"account.open","handler":"account.open"},{"label":"Закрыть счёт","operations":["account.close_request","account.close"],"handler":"account.close"},{"label":"Заблокировать счёт","operation":"account.block","handler":"account.block"},{"label":"Разблокировать счёт","operation":"account.unblock","handler":"account.unblock"}]},{"label":"Карты","children":[{"label":"Показать карты","operation":"card.view","handler":"card.view"},{"label":"Открыть карту","operation":"card.issue","handler":"card.issue"},{"label":"Закрыть карту","operation":"card.close","handler":"card.close"},{"label":"Заблокировать карту","operation":"card.block","handler":"card.block"},{"label":"Разблокировать карту","operation":"card.unblock","handler":"card.unblock"}]},{"label":"Денежные операции","children":[{"label":"Выполнить денежную операцию","operation":"transaction.create","handler":"transaction.create"},{"label":"История операций","operation":"transaction.view","handler":"transaction.view"},{"label":"Отменить созданную операцию","operation":"transaction.cancel","handler":"transaction.cancel"},{"label":"Сторнировать операцию","operation":"transaction.reverse","handler":"transaction.reverse"}]},{"label":"Управление пользователями","children":[{"label":"Учётные записи: создание, блокировка и роли","operation":"user.manage","handler":"admin.users"},{"label":"Доступные операции и права ролей","operation":"permissions.manage","handler":"admin.permissions"}]},{"label":"Журналы","children":[{"label":"Журнал действий","operation":"audit.view","handler":"admin.audit"},{"label":"Журнал безопасности","operation":"security_log.view","handler":"admin.security"}]}])MENU";
     c.account_policies["current"] = {false, 500000, 1000000, 500000, {"deposit","withdraw","transfer_own","transfer_internal","external_card","external_details"}};
@@ -37,6 +42,7 @@ void set_defaults(Config& c) {
 }
 }
 
+// Загружает INI построчно; значения из файла заменяют соответствующие значения по умолчанию.
 Config load_config(const std::string& path) {
     std::ifstream input(path);
     if (!input) throw std::runtime_error("Не удалось открыть конфигурационный файл: " + path);
