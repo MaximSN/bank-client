@@ -324,20 +324,24 @@ void run_database_migrations(const Config& config) {
         execute(db, "PRAGMA foreign_keys=ON;");
 
         int version = version_from_open_database(db);
+        // Запрещаем старому мигратору менять базу, созданную более новой версией приложения.
         if (version > EXPECTED_DATABASE_VERSION)
             throw std::runtime_error("База данных новее этой версии мигратора.");
 
+        // При отсутствии версии разрешаем инициализацию только действительно пустой базы.
         if (version == 0) {
             sqlite3_stmt* count = nullptr;
             if (sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'", -1, &count, nullptr) != SQLITE_OK)
                 throw std::runtime_error("Не удалось проверить пустоту базы данных");
             const bool has_existing_tables = sqlite3_step(count) == SQLITE_ROW && sqlite3_column_int(count, 0) > 0;
             sqlite3_finalize(count);
+            // Защита от автоматического принятия неизвестной существующей схемы за новую базу.
             if (has_existing_tables)
                 throw std::runtime_error("В базе есть таблицы, но отсутствует schema_version. Автоматическая миграция остановлена во избежание повреждения данных.");
 
             execute(db, "BEGIN IMMEDIATE;");
             try {
+                // Создаёт полный исходный набор таблиц и начальные роли/операции в рамках одной транзакции.
                 create_initial_schema(db);
                 execute(db, "COMMIT;");
             } catch (...) {
@@ -347,6 +351,7 @@ void run_database_migrations(const Config& config) {
             version = 1;
         }
 
+        // Применяет обновление схемы 1 → 2 только при точном совпадении текущей версии.
         if (version == 1) {
             execute(db, "BEGIN IMMEDIATE;");
             try {
@@ -359,6 +364,7 @@ void run_database_migrations(const Config& config) {
             version = 2;
         }
 
+        // Применяет обновление схемы 2 → 3 только после успешного завершения предыдущего этапа.
         if (version == 2) {
             execute(db, "BEGIN IMMEDIATE;");
             try {
@@ -371,6 +377,7 @@ void run_database_migrations(const Config& config) {
             version = 3;
         }
 
+        // Применяет обновление схемы 3 → 4 с изменениями прав и статусов банковских сущностей.
         if (version == 3) {
             execute(db, "BEGIN IMMEDIATE;");
             try {
@@ -383,6 +390,7 @@ void run_database_migrations(const Config& config) {
             version = 4;
         }
 
+        // Применяет обновление схемы 4 → 5 с правами просмотра счетов и карт.
         if (version == 4) {
             execute(db, "BEGIN IMMEDIATE;");
             try {
@@ -395,11 +403,13 @@ void run_database_migrations(const Config& config) {
             version = 5;
         }
 
+        // Проверяет, что последовательность миграций действительно привела к поддерживаемой версии.
         if (version != EXPECTED_DATABASE_VERSION)
             throw std::runtime_error("Не удалось привести базу данных к ожидаемой версии.");
 
         execute(db, "BEGIN IMMEDIATE;");
         try {
+            // Повторно применяет действующие политики из INI в транзакции после обновления структуры.
             synchronize_configuration(db, config);
             execute(db, "COMMIT;");
         } catch (...) {
