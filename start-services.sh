@@ -15,4 +15,4 @@ trap cleanup EXIT INT TERM
 exec /usr/local/bin/ttyd --port 8080 --writable --check-origin \
   --client-option fontFamily=monospace \
   --client-option fontSize=16 \
-  /bin/sh -c 'stty iutf8 || exit 1; exec "$@"' sh "$@"
+  /bin/sh -c 'stty iutf8 || exit 1; exec /usr/local/bin/terminal-menu.sh'
