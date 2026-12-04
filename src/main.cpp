@@ -9,6 +9,7 @@
 #include <string>
 #include <stdexcept>
 
+// Точка входа основного приложения: разбор аргументов, загрузка настроек и запуск CLI.
 int main(int argc, char** argv) {
     try {
         std::string config_path = "bank-client.ini";
