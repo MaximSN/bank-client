@@ -2,6 +2,7 @@
 #include "config.hpp"
 #include <sqlite3.h>
 
+// RAII-обёртка над соединением SQLite: открывает БД при создании и закрывает при уничтожении.
 class Database {
 public:
     explicit Database(const Config& config);
