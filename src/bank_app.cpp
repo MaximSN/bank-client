@@ -198,6 +198,24 @@ std::string select_card_number(sqlite3* db,int cid,const std::string& status_fil
     if(selected>numbers.size())throw std::runtime_error("Неверный номер карты в списке");
     return numbers[static_cast<std::size_t>(selected-1)];
 }
+void show_accounts(sqlite3* db,int cid){
+    Stmt q(db,"SELECT t.name,a.account_number,a.balance_kopecks,a.status,a.opened_at,COALESCE(a.closed_at,'') FROM accounts a JOIN account_types t ON t.id=a.account_type_id WHERE a.client_id=? ORDER BY a.id");
+    q.integer(1,cid);
+    std::vector<std::vector<std::string>> rows;
+    while(q.row())rows.push_back({std::to_string(rows.size()+1),q.s(0),q.s(1),money(q.n(2)),q.s(3),q.s(4),q.s(5)});
+    std::cout<<"\\nСчета клиента\\n";
+    if(rows.empty())std::cout<<"У клиента пока нет счетов.\\n";
+    else print_table({"№","Тип","Номер счёта","Баланс","Статус","Открыт","Закрыт"},rows);
+}
+void show_cards(sqlite3* db,int cid){
+    Stmt q(db,"SELECT c.card_number,t.name,a.account_number,c.status,c.expires_at FROM cards c JOIN accounts a ON a.id=c.account_id JOIN account_types t ON t.id=a.account_type_id WHERE a.client_id=? ORDER BY c.id");
+    q.integer(1,cid);
+    std::vector<std::vector<std::string>> rows;
+    while(q.row())rows.push_back({std::to_string(rows.size()+1),q.s(0),q.s(1),q.s(2),q.s(3),q.s(4)});
+    std::cout<<"\\nКарты клиента\\n";
+    if(rows.empty())std::cout<<"У клиента пока нет карт.\\n";
+    else print_table({"№","Номер карты","Тип счёта","Счёт","Статус","Действует до"},rows);
+}
 std::string select_payment_card(sqlite3* db,int cid){
     Stmt q(db,"SELECT c.card_number,a.account_number,c.expires_at FROM cards c JOIN accounts a ON a.id=c.account_id WHERE a.client_id=? AND a.status='active' AND c.status='active' AND date(c.expires_at)>=date('now') ORDER BY c.id");
     q.integer(1,cid);
@@ -685,6 +703,11 @@ MenuHandlers build_menu_handlers(sqlite3* db,const UserInfo& u,int cid){
     h["user.password"]=[=]{change_password(db,u);};
     h["client.create"]=[=]{create_client(db,u);};
     h["client.update"]=[=]{const int id=find_client(db,u);if(id)edit_client(db,u,id);};
+    h["account.view"]=[=]{
+        require_allowed(db,u,"account.view");
+        const int id=u.role_code=="client"?cid:find_client(db,u);
+        if(id)show_accounts(db,id);
+    };
     h["account.open"]=[=]{
         require_allowed(db,u,"account.open");
         const int id=u.role_code=="client"?cid:find_client(db,u);
@@ -696,6 +719,11 @@ MenuHandlers build_menu_handlers(sqlite3* db,const UserInfo& u,int cid){
     };
     h["account.block"]=[=]{const int id=find_client(db,u);if(id)set_account_status(db,u,id,"block");};
     h["account.unblock"]=[=]{const int id=find_client(db,u);if(id)set_account_status(db,u,id,"unblock");};
+    h["card.view"]=[=]{
+        require_allowed(db,u,"card.view");
+        const int id=u.role_code=="client"?cid:find_client(db,u);
+        if(id)show_cards(db,id);
+    };
     h["card.issue"]=[=]{
         require_allowed(db,u,"card.issue");
         const int id=u.role_code=="client"?cid:find_client(db,u);
