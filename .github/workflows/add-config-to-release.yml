@@ -1,0 +1,44 @@
+name: Add configuration to binary release archives
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Версия опубликованного релиза без префикса v"
+        required: true
+        default: "0.1.0"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  update-archives:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download existing binary archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p work/linux work/windows
+          gh release download "v${{ inputs.version }}" --repo "${{ github.repository }}" --pattern "bank-client-${{ inputs.version }}-linux-x64.zip" --dir work
+          gh release download "v${{ inputs.version }}" --repo "${{ github.repository }}" --pattern "bank-client-${{ inputs.version }}-windows-x64.zip" --dir work
+          unzip -q "work/bank-client-${{ inputs.version }}-linux-x64.zip" -d work/linux
+          unzip -q "work/bank-client-${{ inputs.version }}-windows-x64.zip" -d work/windows
+      - name: Add configuration file and recreate archives
+        run: |
+          cp config.example.ini work/linux/package/bank-client.ini
+          cp config.example.ini work/windows/bank-client.ini
+          cd work/linux
+          zip -qr "../bank-client-${{ inputs.version }}-linux-x64.zip" package
+          cd ../windows
+          zip -qr "../bank-client-${{ inputs.version }}-windows-x64.zip" .
+      - name: Replace binary assets in the existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "v${{ inputs.version }}" \
+            "work/bank-client-${{ inputs.version }}-linux-x64.zip" \
+            "work/bank-client-${{ inputs.version }}-windows-x64.zip" \
+            --repo "${{ github.repository }}" --clobber
