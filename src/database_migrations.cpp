@@ -6,7 +6,9 @@
 #include <stdexcept>
 #include <string>
 
+// Низкоуровневые операции схемы и миграции изолированы от интерфейса приложения.
 namespace {
+// Выполняет SQL-команду целиком и преобразует ошибку SQLite в исключение приложения.
 void execute(sqlite3* db, const char* sql) {
     char* error = nullptr;
     if (sqlite3_exec(db, sql, nullptr, nullptr, &error) != SQLITE_OK) {
@@ -16,6 +18,7 @@ void execute(sqlite3* db, const char* sql) {
     }
 }
 
+// Проверяет наличие таблицы в системном каталоге SQLite.
 bool table_exists(sqlite3* db, const char* name) {
     sqlite3_stmt* statement = nullptr;
     if (sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", -1, &statement, nullptr) != SQLITE_OK)
@@ -26,6 +29,7 @@ bool table_exists(sqlite3* db, const char* name) {
     return exists;
 }
 
+// Читает текущую версию схемы из служебной таблицы schema_version.
 int version_from_open_database(sqlite3* db) {
     if (!table_exists(db, "schema_version")) return 0;
     sqlite3_stmt* statement = nullptr;
@@ -36,6 +40,7 @@ int version_from_open_database(sqlite3* db) {
     return result;
 }
 
+// Создаёт исходную модель банка: пользователей, роли, клиентов, счета, карты, операции и журналы.
 void create_initial_schema(sqlite3* db) {
     execute(db, R"SQL(
 CREATE TABLE roles(id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, description TEXT);
@@ -102,6 +107,7 @@ INSERT INTO schema_version(version) VALUES(1);
 )SQL");
 }
 
+// Миграция 3: расширяет структуру для правил доступа и ограничений банковских операций.
 void apply_migration_3(sqlite3* db) {
     execute(db, R"SQL(
 UPDATE operations SET name='Сброс пароля пользователя' WHERE code='user.password_reset';
@@ -118,6 +124,7 @@ INSERT INTO schema_version(version) VALUES(3);
 )SQL");
 }
 
+// Миграция 4: вводит единые права, клиентские операции и правила блокировок счетов и карт.
 void apply_migration_4(sqlite3* db) {
     execute(db, R"SQL(
 INSERT INTO operations(code,name,category)
@@ -193,6 +200,7 @@ INSERT INTO schema_version(version) VALUES(4);
 )SQL");
 }
 
+// Миграция 5: добавляет отдельные разрешения на просмотр счетов и карт для клиентов и сотрудников.
 void apply_migration_5(sqlite3* db) {
     execute(db, R"SQL(
 INSERT INTO operations(code,name,category)
@@ -205,6 +213,7 @@ INSERT INTO schema_version(version) VALUES(5);
 )SQL");
 }
 
+// Применяет INI к существующей БД: лимиты типов счетов, матрицу операций и первого администратора.
 void synchronize_configuration(sqlite3* db, const Config& config) {
     sqlite3_stmt* policy = nullptr;
     const char* policy_sql = "UPDATE account_types SET allow_negative_balance=?,max_operation_amount_kopecks=?,daily_withdrawal_limit_kopecks=?,daily_transfer_limit_kopecks=? WHERE code=?";
@@ -277,6 +286,7 @@ void synchronize_configuration(sqlite3* db, const Config& config) {
 }
 }
 
+// Открывает БД в выбранном режиме и гарантированно закрывает соединение даже при ошибке чтения.
 int read_database_version(const Config& config, bool read_only) {
     sqlite3* db = nullptr;
     const int flags = read_only ? SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX : SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX;
@@ -296,6 +306,7 @@ int read_database_version(const Config& config, bool read_only) {
     }
 }
 
+// Оркестратор миграций: проверяет исходную схему, применяет версии по порядку и фиксирует каждую транзакционно.
 void run_database_migrations(const Config& config) {
     const std::filesystem::path path(config.database_path);
     if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path());
