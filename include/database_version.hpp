@@ -1,3 +1,3 @@
 #pragma once
 
-inline constexpr int EXPECTED_DATABASE_VERSION = 3;
+inline constexpr int EXPECTED_DATABASE_VERSION = 4;

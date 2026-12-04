@@ -1,15 +1,14 @@
 #pragma once
-#include <map>
 #include <string>
 #include <vector>
 
 struct MenuItem {
     std::string label;
-    std::string operation;
+    std::vector<std::string> operations;
     std::string handler;
     std::vector<MenuItem> children;
 };
 
-using MenuConfig = std::map<std::string, std::vector<MenuItem>>;
+using MenuConfig = std::vector<MenuItem>;
 
 MenuConfig parse_menu_json(const std::string& json);
