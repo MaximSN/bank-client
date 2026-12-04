@@ -12,7 +12,8 @@ COPY --from=build /src/build/bank-client /usr/local/bin/bank-client
 COPY --from=build /src/build/bank-client-db-migrate /usr/local/bin/bank-client-db-migrate
 COPY --from=build /tmp/ttyd/build/ttyd /usr/local/bin/ttyd
 COPY start-services.sh /usr/local/bin/start-services.sh
-RUN chmod 755 /usr/local/bin/start-services.sh && mkdir -p /app/data && chown -R bankclient:bankclient /app/data
+COPY terminal-menu.sh /usr/local/bin/terminal-menu.sh
+RUN chmod 755 /usr/local/bin/start-services.sh /usr/local/bin/terminal-menu.sh && mkdir -p /app/data && chown -R bankclient:bankclient /app/data
 USER bankclient
 EXPOSE 8080 8083
 VOLUME ["/app/data"]
