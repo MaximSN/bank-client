@@ -198,6 +198,25 @@ std::string select_card_number(sqlite3* db,int cid,const std::string& status_fil
     if(selected>numbers.size())throw std::runtime_error("Неверный номер карты в списке");
     return numbers[static_cast<std::size_t>(selected-1)];
 }
+std::string select_payment_card(sqlite3* db,int cid){
+    Stmt q(db,"SELECT c.card_number,a.account_number,c.expires_at FROM cards c JOIN accounts a ON a.id=c.account_id WHERE a.client_id=? AND a.status='active' AND c.status='active' AND date(c.expires_at)>=date('now') ORDER BY c.id");
+    q.integer(1,cid);
+    std::vector<std::string> card_numbers;
+    std::vector<std::string> account_numbers;
+    std::vector<std::vector<std::string>> rows;
+    while(q.row()){
+        card_numbers.push_back(q.s(0));
+        account_numbers.push_back(q.s(1));
+        rows.push_back({std::to_string(card_numbers.size()),q.s(0),q.s(1),q.s(2)});
+    }
+    if(rows.empty()){std::cout<<"Нет активных и не просроченных карт, доступных для платежа.\\n";return{};}
+    std::cout<<"\\nВаши карты — карта списания\\n";
+    print_table({"№","Номер карты","Счёт списания","Действует до"},rows);
+    const auto selected=number("Выберите карту (0 — назад): ");
+    if(selected==0)return{};
+    if(selected>card_numbers.size())throw std::runtime_error("Неверный номер карты в списке");
+    return account_numbers[static_cast<std::size_t>(selected-1)];
+}
 int account_type_id(sqlite3* db,const std::string& code){Stmt q(db,"SELECT id FROM account_types WHERE code=?");q.text(1,code);if(!q.row())throw std::runtime_error("Неизвестный тип счёта");return static_cast<int>(q.n(0));}
 std::string account_type_name(const std::string& c){if(c=="current")return"Текущий";if(c=="savings")return"Накопительный";if(c=="deposit")return"Депозитный";return"Кредитный";}
 void print_accounts(sqlite3* db,int cid){Stmt q(db,"SELECT a.account_number,t.name,a.balance_kopecks,a.status FROM accounts a JOIN account_types t ON t.id=a.account_type_id WHERE a.client_id=? ORDER BY a.id");q.integer(1,cid);std::vector<std::vector<std::string>> rows;while(q.row())rows.push_back({q.s(0),q.s(1),money(q.n(2)),q.s(3)});std::cout<<"\nСчета клиента:\n";if(rows.empty())std::cout<<"Нет счетов.\n";else print_table({"Номер счёта","Тип","Баланс","Статус"},rows);}
@@ -376,14 +395,23 @@ void create_transaction(sqlite3* db,const UserInfo& u,int cid){
     if(choice>6)throw std::runtime_error("Неверный тип операции");
     const char* types[]={"","deposit","withdraw","transfer_own","transfer_internal","external_card","external_details"};
     const std::string type=types[choice];
-    const long long value=amount("Сумма RUB: ");
-    std::string source,dest,details,desc;
+    std::string source,dest,details,desc,payment_card;
     int src=0,dst=0;
-    if(choice!=1){source=select_account_number(db,cid,"Ваши счета — счёт списания",true);if(source.empty())return;auto a=get_account(db,source);src=a.id;}
+    if(choice==5){
+        payment_card=select_payment_card(db,cid);
+        if(payment_card.empty())return;
+        Stmt card_account(db,"SELECT a.account_number FROM cards c JOIN accounts a ON a.id=c.account_id WHERE c.card_number=? AND a.client_id=? AND a.status='active' AND c.status='active' AND date(c.expires_at)>=date('now')");
+        card_account.text(1,payment_card);card_account.integer(2,cid);
+        if(!card_account.row())throw std::runtime_error("Выбранная карта больше недоступна для платежа");
+        source=card_account.s(0);src=get_account(db,source).id;
+    }
+    const long long value=amount("Сумма RUB: ");
+    if(choice!=1&&choice!=5){source=select_account_number(db,cid,"Ваши счета — счёт списания",true);if(source.empty())return;auto a=get_account(db,source);src=a.id;}
     if(choice==1){dest=select_account_number(db,cid,"Ваши счета — счёт пополнения",true);if(dest.empty())return;auto a=get_account(db,dest);dst=a.id;}
     else if(choice==3){dest=select_account_number(db,cid,"Ваши счета — счёт-получатель",true);if(dest.empty())return;auto b=get_account(db,dest);dst=b.id;}
     else if(choice==4){dest=ask("Номер счёта получателя: ");auto b=get_account(db,dest);dst=b.id;}
-    else {details=ask(choice==5?"Номер карты получателя (тестовый платёж): ":"Реквизиты получателя: ");if(details.empty())throw std::runtime_error("Реквизиты обязательны");}
+    else if(choice==5){details=ask("Номер карты получателя (тестовый платёж): ");if(details.empty())throw std::runtime_error("Реквизиты обязательны");}
+    else if(choice==6){details=ask("Реквизиты получателя: ");if(details.empty())throw std::runtime_error("Реквизиты обязательны");}
     desc=ask("Назначение/описание (необязательно): ");
 
     Account preliminary_source{},preliminary_destination{},preliminary_policy{};
@@ -419,7 +447,7 @@ void create_transaction(sqlite3* db,const UserInfo& u,int cid){
     if(policy_account.client!=cid)reject("Счёт не принадлежит выбранному клиенту");
     if(policy_account.status!="active")reject("Счёт не активен");
     if(src&&source_account.balance<value&&!source_account.allow_negative)reject("Недостаточно средств");
-    if(choice==5){Stmt active_card(db,"SELECT 1 FROM cards WHERE account_id=? AND status='active' AND date(expires_at)>=date('now')");active_card.integer(1,src);if(!active_card.row())reject("Для оплаты картой нужна активная и неистёкшая карта этого счёта");}
+    if(choice==5){Stmt active_card(db,"SELECT 1 FROM cards WHERE card_number=? AND account_id=? AND status='active' AND date(expires_at)>=date('now')");active_card.text(1,payment_card);active_card.integer(2,src);if(!active_card.row())reject("Выбранная карта неактивна или срок её действия истёк");}
     if(dst&&destination_account.status!="active")reject("Счёт получателя не активен");
     if(choice==3&&destination_account.client!=cid)reject("Для перевода между своими счетами укажите свой счёт");
     if(choice==4&&destination_account.client==cid)reject("Для собственного перевода выберите пункт 3");
