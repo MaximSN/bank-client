@@ -202,20 +202,18 @@ std::string select_payment_card(sqlite3* db,int cid){
     Stmt q(db,"SELECT c.card_number,a.account_number,c.expires_at FROM cards c JOIN accounts a ON a.id=c.account_id WHERE a.client_id=? AND a.status='active' AND c.status='active' AND date(c.expires_at)>=date('now') ORDER BY c.id");
     q.integer(1,cid);
     std::vector<std::string> card_numbers;
-    std::vector<std::string> account_numbers;
     std::vector<std::vector<std::string>> rows;
     while(q.row()){
         card_numbers.push_back(q.s(0));
-        account_numbers.push_back(q.s(1));
         rows.push_back({std::to_string(card_numbers.size()),q.s(0),q.s(1),q.s(2)});
     }
-    if(rows.empty()){std::cout<<"Нет активных и не просроченных карт, доступных для платежа.\\n";return{};}
-    std::cout<<"\\nВаши карты — карта списания\\n";
+    if(rows.empty()){std::cout<<"Нет активных и не просроченных карт, доступных для платежа.\n";return{};}
+    std::cout<<"\nВаши карты — карта списания\n";
     print_table({"№","Номер карты","Счёт списания","Действует до"},rows);
     const auto selected=number("Выберите карту (0 — назад): ");
     if(selected==0)return{};
     if(selected>card_numbers.size())throw std::runtime_error("Неверный номер карты в списке");
-    return account_numbers[static_cast<std::size_t>(selected-1)];
+    return card_numbers[static_cast<std::size_t>(selected-1)];
 }
 int account_type_id(sqlite3* db,const std::string& code){Stmt q(db,"SELECT id FROM account_types WHERE code=?");q.text(1,code);if(!q.row())throw std::runtime_error("Неизвестный тип счёта");return static_cast<int>(q.n(0));}
 std::string account_type_name(const std::string& c){if(c=="current")return"Текущий";if(c=="savings")return"Накопительный";if(c=="deposit")return"Депозитный";return"Кредитный";}
