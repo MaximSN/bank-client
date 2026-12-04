@@ -203,8 +203,8 @@ void show_accounts(sqlite3* db,int cid){
     q.integer(1,cid);
     std::vector<std::vector<std::string>> rows;
     while(q.row())rows.push_back({std::to_string(rows.size()+1),q.s(0),q.s(1),money(q.n(2)),q.s(3),q.s(4),q.s(5)});
-    std::cout<<"\\nСчета клиента\\n";
-    if(rows.empty())std::cout<<"У клиента пока нет счетов.\\n";
+    std::cout<<"\nСчета клиента\n";
+    if(rows.empty())std::cout<<"У клиента пока нет счетов.\n";
     else print_table({"№","Тип","Номер счёта","Баланс","Статус","Открыт","Закрыт"},rows);
 }
 void show_cards(sqlite3* db,int cid){
@@ -212,8 +212,8 @@ void show_cards(sqlite3* db,int cid){
     q.integer(1,cid);
     std::vector<std::vector<std::string>> rows;
     while(q.row())rows.push_back({std::to_string(rows.size()+1),q.s(0),q.s(1),q.s(2),q.s(3),q.s(4)});
-    std::cout<<"\\nКарты клиента\\n";
-    if(rows.empty())std::cout<<"У клиента пока нет карт.\\n";
+    std::cout<<"\nКарты клиента\n";
+    if(rows.empty())std::cout<<"У клиента пока нет карт.\n";
     else print_table({"№","Номер карты","Тип счёта","Счёт","Статус","Действует до"},rows);
 }
 std::string select_payment_card(sqlite3* db,int cid){
