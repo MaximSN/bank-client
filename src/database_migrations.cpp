@@ -47,7 +47,7 @@ CREATE TABLE account_types(id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, na
 CREATE TABLE account_type_operations(id INTEGER PRIMARY KEY, account_type_id INTEGER NOT NULL REFERENCES account_types(id), operation_id INTEGER NOT NULL REFERENCES operations(id), UNIQUE(account_type_id,operation_id));
 CREATE TABLE accounts(id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL REFERENCES clients(id), account_type_id INTEGER NOT NULL REFERENCES account_types(id), account_number TEXT NOT NULL UNIQUE, balance_kopecks INTEGER NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT 'RUB' CHECK(currency='RUB'), status TEXT NOT NULL CHECK(status IN ('active','blocked','closed')), opened_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, closed_at TEXT);
 CREATE TABLE account_close_requests(id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id), client_id INTEGER NOT NULL REFERENCES clients(id), status TEXT NOT NULL CHECK(status IN ('pending','completed','rejected')), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, processed_at TEXT, processed_by_user_id INTEGER REFERENCES users(id));
-CREATE TABLE cards(id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL UNIQUE REFERENCES accounts(id), card_number TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('active','blocked','closed')), block_reason TEXT, block_description TEXT, blocked_by_user_id INTEGER REFERENCES users(id));
+CREATE TABLE cards(id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id), card_number TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('active','blocked','closed')), block_reason TEXT, block_description TEXT, blocked_by_user_id INTEGER REFERENCES users(id));
 CREATE TABLE transactions(id INTEGER PRIMARY KEY, type TEXT NOT NULL, amount_kopecks INTEGER NOT NULL CHECK(amount_kopecks > 0), source_account_id INTEGER REFERENCES accounts(id), destination_account_id INTEGER REFERENCES accounts(id), initiator_user_id INTEGER NOT NULL REFERENCES users(id), client_id INTEGER REFERENCES clients(id), reversal_of_id INTEGER REFERENCES transactions(id), recipient_details TEXT, status TEXT NOT NULL CHECK(status IN ('created','completed','rejected','cancelled')), description TEXT, rejection_reason TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, completed_at TEXT);
 CREATE TABLE action_logs(id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id), operation_code TEXT NOT NULL, description TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE security_logs(id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id), event_type TEXT NOT NULL, description TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
@@ -115,6 +115,81 @@ UPDATE role_operations SET is_allowed=0
 WHERE role_id=(SELECT id FROM roles WHERE code='admin')
 AND operation_id IN (SELECT id FROM operations WHERE category IN ('accounts','cards'));
 INSERT INTO schema_version(version) VALUES(3);
+)SQL");
+}
+
+void apply_migration_4(sqlite3* db) {
+    execute(db, R"SQL(
+INSERT INTO operations(code,name,category)
+SELECT 'client.view','Просмотр карточки клиента','clients'
+WHERE NOT EXISTS(SELECT 1 FROM operations WHERE code='client.view');
+INSERT INTO operations(code,name,category)
+SELECT 'transaction.view','Просмотр истории операций','transactions'
+WHERE NOT EXISTS(SELECT 1 FROM operations WHERE code='transaction.view');
+INSERT INTO operations(code,name,category)
+SELECT 'card.block','Блокировка карты','cards'
+WHERE NOT EXISTS(SELECT 1 FROM operations WHERE code='card.block');
+INSERT INTO operations(code,name,category)
+SELECT 'transaction.create','Создание денежной операции','transactions'
+WHERE NOT EXISTS(SELECT 1 FROM operations WHERE code='transaction.create');
+INSERT INTO role_operations(role_id,operation_id,is_allowed)
+SELECT r.id,o.id,0 FROM roles r CROSS JOIN operations o
+WHERE o.code IN ('client.view','transaction.view','card.block','transaction.create')
+AND NOT EXISTS(SELECT 1 FROM role_operations ro WHERE ro.role_id=r.id AND ro.operation_id=o.id);
+UPDATE role_operations SET is_allowed=COALESCE((
+ SELECT old_ro.is_allowed FROM role_operations old_ro JOIN operations old_op ON old_op.id=old_ro.operation_id
+ WHERE old_ro.role_id=role_operations.role_id
+ AND old_op.code=CASE (SELECT code FROM roles WHERE id=role_operations.role_id)
+ WHEN 'client' THEN 'client.view_own' WHEN 'employee' THEN 'client.view_any' ELSE '' END
+),0)
+WHERE operation_id=(SELECT id FROM operations WHERE code='client.view');
+UPDATE role_operations SET is_allowed=COALESCE((
+ SELECT old_ro.is_allowed FROM role_operations old_ro JOIN operations old_op ON old_op.id=old_ro.operation_id
+ WHERE old_ro.role_id=role_operations.role_id
+ AND old_op.code=CASE (SELECT code FROM roles WHERE id=role_operations.role_id)
+ WHEN 'client' THEN 'transaction.view_own' WHEN 'employee' THEN 'transaction.view_all' ELSE '' END
+),0)
+WHERE operation_id=(SELECT id FROM operations WHERE code='transaction.view');
+UPDATE role_operations SET is_allowed=CASE
+ WHEN (SELECT code FROM roles WHERE id=role_id)='client' THEN 1
+ WHEN (SELECT code FROM roles WHERE id=role_id)='employee' THEN COALESCE((
+  SELECT old_ro.is_allowed FROM role_operations old_ro JOIN operations old_op ON old_op.id=old_ro.operation_id
+  WHERE old_ro.role_id=role_operations.role_id AND old_op.code='card.block_any'
+ ),0)
+ ELSE 0 END
+WHERE operation_id=(SELECT id FROM operations WHERE code='card.block');
+UPDATE role_operations SET is_allowed=CASE
+ WHEN (SELECT code FROM roles WHERE id=role_id) IN ('client','employee')
+ AND EXISTS(
+  SELECT 1 FROM role_operations x JOIN operations o ON o.id=x.operation_id
+  WHERE x.role_id=role_operations.role_id AND x.is_allowed=1
+  AND o.code IN ('transaction.deposit','transaction.withdraw','transaction.transfer_own','transaction.transfer_internal','transaction.external_card','transaction.external_details')
+ ) THEN 1 ELSE 0 END
+WHERE operation_id=(SELECT id FROM operations WHERE code='transaction.create');
+UPDATE role_operations SET is_allowed=1
+WHERE role_id=(SELECT id FROM roles WHERE code='client')
+AND operation_id IN (SELECT id FROM operations WHERE code IN ('account.open','card.issue','card.close'));
+UPDATE role_operations SET is_allowed=0
+WHERE role_id=(SELECT id FROM roles WHERE code='admin')
+AND operation_id IN (SELECT id FROM operations WHERE category IN ('accounts','cards','transactions','clients'));
+UPDATE operations SET is_active=0
+WHERE code IN ('client.view_own','client.view_any','transaction.view_own','transaction.view_all','card.block_own','card.block_any');
+CREATE TABLE cards_new(
+ id INTEGER PRIMARY KEY,
+ account_id INTEGER NOT NULL REFERENCES accounts(id),
+ card_number TEXT NOT NULL UNIQUE,
+ expires_at TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('active','blocked','closed')),
+ block_reason TEXT,
+ block_description TEXT,
+ blocked_by_user_id INTEGER REFERENCES users(id)
+);
+INSERT INTO cards_new(id,account_id,card_number,expires_at,status,block_reason,block_description,blocked_by_user_id)
+SELECT id,account_id,card_number,expires_at,status,block_reason,block_description,blocked_by_user_id FROM cards;
+DROP TABLE cards;
+ALTER TABLE cards_new RENAME TO cards;
+CREATE INDEX idx_cards_account_id ON cards(account_id);
+INSERT INTO schema_version(version) VALUES(4);
 )SQL");
 }
 
@@ -271,6 +346,18 @@ void run_database_migrations(const Config& config) {
                 throw;
             }
             version = 3;
+        }
+
+        if (version == 3) {
+            execute(db, "BEGIN IMMEDIATE;");
+            try {
+                apply_migration_4(db);
+                execute(db, "COMMIT;");
+            } catch (...) {
+                sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+                throw;
+            }
+            version = 4;
         }
 
         if (version != EXPECTED_DATABASE_VERSION)

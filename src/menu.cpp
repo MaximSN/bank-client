@@ -1,5 +1,6 @@
 #include "menu.hpp"
 #include <cctype>
+#include <map>
 #include <stdexcept>
 #include <utility>
 
@@ -121,7 +122,18 @@ MenuItem parse_item(const JsonValue& value) {
         throw std::runtime_error("Элемент меню должен быть JSON-объектом");
     MenuItem item;
     item.label = string_field(value, "label");
-    item.operation = string_field(value, "operation");
+    const auto operation = string_field(value, "operation");
+    if (!operation.empty()) item.operations.push_back(operation);
+    const auto operations = value.object.find("operations");
+    if (operations != value.object.end()) {
+        if (operations->second.type != JsonValue::Type::array)
+            throw std::runtime_error("Поле operations должно быть массивом");
+        for (const auto& entry : operations->second.array) {
+            if (entry.type != JsonValue::Type::string || entry.text.empty())
+                throw std::runtime_error("Каждый элемент operations должен быть непустой строкой");
+            item.operations.push_back(entry.text);
+        }
+    }
     item.handler = string_field(value, "handler");
     const auto children = value.object.find("children");
     if (children != value.object.end()) {
@@ -131,30 +143,20 @@ MenuItem parse_item(const JsonValue& value) {
             item.children.push_back(parse_item(child));
     }
     if (item.label.empty()) throw std::runtime_error("У пункта меню отсутствует label");
-    if (item.children.empty() && (item.operation.empty() || item.handler.empty()))
-        throw std::runtime_error("Пункт меню должен содержать operation и handler: " + item.label);
-    if (!item.children.empty() && (!item.operation.empty() || !item.handler.empty()))
-        throw std::runtime_error("Группа меню не должна содержать operation или handler: " + item.label);
+    if (item.children.empty() && (item.operations.empty() || item.handler.empty()))
+        throw std::runtime_error("Пункт меню должен содержать operation или operations и handler: " + item.label);
+    if (!item.children.empty() && (!item.operations.empty() || !item.handler.empty()))
+        throw std::runtime_error("Группа меню не должна содержать operation, operations или handler: " + item.label);
     return item;
 }
 }
 
 MenuConfig parse_menu_json(const std::string& json) {
     const auto root = Parser(json).parse();
-    if (root.type != JsonValue::Type::object)
-        throw std::runtime_error("Корень JSON меню должен быть объектом");
+    if (root.type != JsonValue::Type::array)
+        throw std::runtime_error("Корень JSON меню должен быть единым массивом пунктов");
     MenuConfig result;
-    for (const auto& [role, value] : root.object) {
-        if (role != "client" && role != "employee" && role != "admin")
-            throw std::runtime_error("Неизвестная роль в JSON меню: " + role);
-        if (value.type != JsonValue::Type::array)
-            throw std::runtime_error("Меню роли должно быть массивом: " + role);
-        auto& items = result[role];
-        for (const auto& item : value.array) items.push_back(parse_item(item));
-        if (items.empty()) throw std::runtime_error("Меню роли не может быть пустым: " + role);
-    }
-    for (const auto& role : {"client", "employee", "admin"})
-        if (result.find(role) == result.end())
-            throw std::runtime_error("В JSON меню отсутствует роль: " + std::string(role));
+    for (const auto& item : root.array) result.push_back(parse_item(item));
+    if (result.empty()) throw std::runtime_error("Общее меню не может быть пустым");
     return result;
 }
