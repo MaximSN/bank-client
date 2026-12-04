@@ -2,6 +2,7 @@
 #include <sqlite3.h>
 #include <string>
 
+// Данные аутентифицированного пользователя для проверки полномочий и выполнения операций.
 struct UserInfo {
     int id{};
     int role_id{};
@@ -9,6 +10,9 @@ struct UserInfo {
     std::string role_code;
 };
 
+// Создаёт стойкий хеш пароля с индивидуальной случайной солью.
 std::string hash_password(const std::string& password);
+// Проверяет пароль по сохранённому хешу без хранения исходного пароля.
 bool verify_password(const std::string& password, const std::string& encoded_hash);
+// Проверяет логин, пароль и активность учётной записи; заполняет сведения о пользователе при успехе.
 bool authenticate(sqlite3* db, const std::string& login, const std::string& password, UserInfo& user);
