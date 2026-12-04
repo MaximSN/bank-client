@@ -133,6 +133,7 @@ jobs:
           draft: false
           prerelease: false
           generate_release_notes: true
+          overwrite_files: true
           body: |
             Первый выпуск Bank Client версии ${{ inputs.version }}.
 
