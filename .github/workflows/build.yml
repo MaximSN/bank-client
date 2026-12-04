@@ -18,11 +18,13 @@ jobs:
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --parallel 2
-      - name: Upload Linux executable
+      - name: Upload Linux executables
         uses: actions/upload-artifact@v4
         with:
           name: bank-client-linux-x64
-          path: build/bank-client
+          path: |
+            build/bank-client
+            build/bank-client-db-migrate
 
   windows:
     runs-on: windows-2022
@@ -34,8 +36,10 @@ jobs:
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
       - name: Build
         run: cmake --build build --config Release --parallel 2
-      - name: Upload Windows executable
+      - name: Upload Windows executables
         uses: actions/upload-artifact@v4
         with:
           name: bank-client-windows-x64
-          path: build/Release/bank-client.exe
+          path: |
+            build/Release/bank-client.exe
+            build/Release/bank-client-db-migrate.exe
