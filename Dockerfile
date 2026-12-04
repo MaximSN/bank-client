@@ -9,6 +9,7 @@ FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends libsqlite3-0 libssl3 libstdc++6 libgcc-s1 libwebsockets17 libwebsockets-evlib-uv libjson-c5 libuv1 libcap2 zlib1g ca-certificates python3 python3-venv && rm -rf /var/lib/apt/lists/* && python3 -m venv /opt/sqlite-web && /opt/sqlite-web/bin/pip install --no-cache-dir sqlite-web==0.8.2 && useradd --system --uid 10001 --create-home bankclient
 WORKDIR /app
 COPY --from=build /src/build/bank-client /usr/local/bin/bank-client
+COPY --from=build /src/build/bank-client-db-migrate /usr/local/bin/bank-client-db-migrate
 COPY --from=build /tmp/ttyd/build/ttyd /usr/local/bin/ttyd
 COPY start-services.sh /usr/local/bin/start-services.sh
 RUN chmod 755 /usr/local/bin/start-services.sh && mkdir -p /app/data && chown -R bankclient:bankclient /app/data
