@@ -193,6 +193,18 @@ INSERT INTO schema_version(version) VALUES(4);
 )SQL");
 }
 
+void apply_migration_5(sqlite3* db) {
+    execute(db, R"SQL(
+INSERT INTO operations(code,name,category)
+VALUES('account.view','Просмотр счетов клиента','accounts'),('card.view','Просмотр карт клиента','cards');
+INSERT INTO role_operations(role_id,operation_id,is_allowed)
+SELECT r.id,o.id,CASE WHEN r.code IN ('client','employee') THEN 1 ELSE 0 END
+FROM roles r CROSS JOIN operations o
+WHERE o.code IN ('account.view','card.view');
+INSERT INTO schema_version(version) VALUES(5);
+)SQL");
+}
+
 void synchronize_configuration(sqlite3* db, const Config& config) {
     sqlite3_stmt* policy = nullptr;
     const char* policy_sql = "UPDATE account_types SET allow_negative_balance=?,max_operation_amount_kopecks=?,daily_withdrawal_limit_kopecks=?,daily_transfer_limit_kopecks=? WHERE code=?";
@@ -358,6 +370,18 @@ void run_database_migrations(const Config& config) {
                 throw;
             }
             version = 4;
+        }
+
+        if (version == 4) {
+            execute(db, "BEGIN IMMEDIATE;");
+            try {
+                apply_migration_5(db);
+                execute(db, "COMMIT;");
+            } catch (...) {
+                sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+                throw;
+            }
+            version = 5;
         }
 
         if (version != EXPECTED_DATABASE_VERSION)
