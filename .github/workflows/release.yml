@@ -55,6 +55,20 @@ jobs:
           Windows: соберите те же исходные файлы компилятором C++20 и подключите библиотеки SQLite3 и OpenSSL.
           EOF
           zip -qr "dist/bank-client-db-migrate-${{ inputs.version }}-source.zip" package-migrator
+      - name: Prepare complete source archive without Docker files
+        shell: bash
+        run: |
+          mkdir -p package-full dist
+          git archive HEAD | tar -x -C package-full \
+            --exclude='.dockerignore' \
+            --exclude='Dockerfile' \
+            --exclude='compose.yaml' \
+            --exclude='docker-compose.yml' \
+            --exclude='config.docker.example.ini' \
+            --exclude='start-services.sh' \
+            --exclude='terminal-menu.sh' \
+            --exclude='.github/workflows/docker.yml'
+          zip -qr "dist/bank-client-${{ inputs.version }}-full-source.zip" package-full
       - uses: actions/upload-artifact@v4
         with:
           name: source-archives
@@ -140,6 +154,7 @@ jobs:
             Вложения:
             - исходники основного приложения;
             - исходники мигратора базы данных;
+            - полный архив исходников проекта без Docker-файлов;
             - готовые исполняемые файлы Linux x64;
             - готовые исполняемые файлы Windows x64.
           files: dist/*.zip
