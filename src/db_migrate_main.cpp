@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <string>
 
+// CLI-утилита миграции: поддерживает вывод версии, безопасную проверку и применение изменений.
 int main(int argc, char** argv) {
     try {
         std::string config_path = "bank-client.ini";
