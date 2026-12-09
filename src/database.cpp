@@ -10,7 +10,7 @@ namespace {
 int read_schema_version(sqlite3* db) {
     sqlite3_stmt* statement = nullptr;
     if (sqlite3_prepare_v2(db, "SELECT COALESCE(MAX(version),0) FROM schema_version", -1, &statement, nullptr) != SQLITE_OK)
-        throw std::runtime_error("Не удалось прочитать версию базы данных. Запустите bank-client-db-migrate.");
+        throw std::runtime_error("Не удалось прочитать версию базы данных. Используйте подготовленную базу данных версии 5.");
     const int version = sqlite3_step(statement) == SQLITE_ROW ? sqlite3_column_int(statement, 0) : 0;
     sqlite3_finalize(statement);
     return version;
@@ -43,7 +43,7 @@ Database::Database(const Config& config) {
                 "Версия базы данных не соответствует версии приложения. Текущая версия: " +
                 std::to_string(version) + ", ожидаемая: " +
                 std::to_string(EXPECTED_DATABASE_VERSION) +
-                ". Запустите bank-client-db-migrate."
+                ". Используйте подготовленную базу данных версии 5."
             );
         }
     } catch (...) {

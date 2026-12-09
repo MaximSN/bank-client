@@ -8,9 +8,19 @@
 #include <filesystem>
 #include <string>
 #include <stdexcept>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 // Точка входа основного приложения: разбор аргументов, загрузка настроек и запуск CLI.
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    SetConsoleCP(CP_UTF8);
+    SetConsoleOutputCP(CP_UTF8);
+#endif
     try {
         std::string config_path = "bank-client.ini";
         // Обрабатывает аргументы запуска до чтения конфигурации и открытия БД.
@@ -18,7 +28,7 @@ int main(int argc, char** argv) {
             const std::string argument = argv[i];
             // Запрос версии завершается без подключения к базе данных.
             if (argument == "--version") {
-                std::cout << "bank-client 0.1.0\n";
+                std::cout << "bank-client-lite 0.1.0\n";
                 return 0;
             }
             // Позволяет указать альтернативный файл конфигурации.
