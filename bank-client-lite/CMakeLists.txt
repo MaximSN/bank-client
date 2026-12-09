@@ -27,12 +27,18 @@ else()
 endif()
 
 add_custom_command(TARGET bank-client-lite POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:bank-client-lite>/data"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_SOURCE_DIR}/config.example.ini"
         "$<TARGET_FILE_DIR:bank-client-lite>/bank-client.ini"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/data"
         "$<TARGET_FILE_DIR:bank-client-lite>/data"
+    COMMAND ${CMAKE_COMMAND} -E tar xzf
+        "${CMAKE_SOURCE_DIR}/data/bank-client-lite-data.tar.gz"
+    COMMAND ${CMAKE_COMMAND} -E rm -f
+        "$<TARGET_FILE_DIR:bank-client-lite>/data/bank-client-lite-data.tar.gz"
+    WORKING_DIRECTORY "$<TARGET_FILE_DIR:bank-client-lite>/data"
 )
 
 install(TARGETS bank-client-lite RUNTIME DESTINATION bin)
