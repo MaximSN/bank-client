@@ -34,11 +34,13 @@ add_custom_command(TARGET bank-client-lite POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/data"
         "$<TARGET_FILE_DIR:bank-client-lite>/data"
-    COMMAND ${CMAKE_COMMAND} -E tar xzf
+    COMMAND ${CMAKE_COMMAND} -E chdir
+        "$<TARGET_FILE_DIR:bank-client-lite>/data"
+        ${CMAKE_COMMAND} -E tar xzf
         "${CMAKE_SOURCE_DIR}/data/bank-client-lite-data.tar.gz"
     COMMAND ${CMAKE_COMMAND} -E rm -f
         "$<TARGET_FILE_DIR:bank-client-lite>/data/bank-client-lite-data.tar.gz"
-    WORKING_DIRECTORY "$<TARGET_FILE_DIR:bank-client-lite>/data"
+    WORKING_DIRECTORY "$<TARGET_FILE_DIR:bank-client-lite>"
 )
 
 install(TARGETS bank-client-lite RUNTIME DESTINATION bin)
